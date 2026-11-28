@@ -10,5 +10,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
+EXPOSE 8080
+
 # One worker keeps the in-memory sticker sessions consistent; threads keep the webhook responsive.
-CMD exec gunicorn -w 1 --threads 8 --timeout 120 --graceful-timeout 30 -b 0.0.0.0:${PORT} bot:app
+CMD exec gunicorn -w 1 --threads 8 --timeout 120 --graceful-timeout 30 -b 0.0.0.0:${PORT:-8080} bot:app
