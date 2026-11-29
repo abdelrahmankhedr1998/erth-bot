@@ -22,3 +22,6 @@
 - QA endpoints (admin only, fake chats): `/dry/msg`, `/qa/real` (real chat proof, delete after), `/qa/who`, `/qa/jobdone`, `/qa/edge` (TTS test).
 - Privacy: the repo and GitHub Actions logs are public. Never log user content or put per-user tokens in the repo.
 - Untested on a real phone: mic permission and audio playback inside Telegram's Android webview.
+
+## Repo move (Nov 29)
+The old GitHub account (stickerbot-instinct) was suspended. Code and the docgen runner now live in the user's own account: abdelrahmankhedr1998/erth-bot (public). Actions secrets were re-created (BOT_TOKEN, OPENROUTER_API_KEY, CF_API_TOKEN, CF_ACCOUNT_ID, TAVILY_API_KEY, GEMINI_API_KEY, STATE_PAT). The Worker's GH_PAT and the dispatch URL point to the new repo. The token lives in the vault entry "GitHub token (ERTH)".
