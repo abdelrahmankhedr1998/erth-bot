@@ -215,8 +215,12 @@ async function geminiChat(env, messages, opts = {}) {
   return text;
 }
 
+const GEMINI_FALLBACKS = ["gemini-3-flash-preview", "gemini-flash-lite-latest"];
+
 async function complete(env, messages) {
-  try { return await geminiChat(env, messages); } catch (e) { console.log(e.message); }
+  for (const model of [GEMINI_TEXT_MODEL, ...GEMINI_FALLBACKS]) {
+    try { return await geminiChat(env, messages, { model }); } catch (e) { console.log(model + " " + e.message); }
+  }
   try { return await orChat(env, messages, CHAT_MODELS); } catch (e) { console.log(e.message); }
   try { return await cfChat(env, messages); } catch (e) { console.log(e.message); }
   return await pollChat(messages);
@@ -965,13 +969,19 @@ async function healthCheck(env) {
   } catch (e) { problems.push("webhook check failed: " + e.message); }
   // 3. KV read/write
   try {
-    await env.BOT_STATE.put("health:ping", String(Date.now()), { expirationTtl: 3600 });
-    const v = await env.BOT_STATE.get("health:ping");
+    // write at most once an hour (KV free tier = 1,000 writes/day); other runs only read
+    let v = await env.BOT_STATE.get("health:ping");
+    if (!v) { await env.BOT_STATE.put("health:ping", String(Date.now()), { expirationTtl: 5400 }); v = await env.BOT_STATE.get("health:ping"); }
     if (!v) problems.push("KV write not readable");
   } catch (e) { problems.push("KV unavailable: " + e.message); }
   // 4. an LLM path works (at most one real call, last resort Pollinations counts)
-  try { await complete(env, [{ role: "user", content: "قول كلمة واحدة: تمام" }]); }
-  catch (e) { problems.push("all chat models failing: " + e.message); }
+  // hourly, and Cloudflare AI only, so the health check never eats the Gemini free quota
+  try {
+    if (new Date().getUTCMinutes() < 10) await cfChat(env, [{ role: "user", content: "قول كلمة واحدة: تمام" }]);
+  } catch (e) {
+    try { await pollChat([{ role: "user", content: "قول كلمة واحدة: تمام" }]); }
+    catch (e2) { problems.push("fallback chat models failing: " + e.message); }
+  }
   // 5. recent worker handler errors
   try {
     const last = await env.BOT_STATE.get("health:last_error", "json");
@@ -994,10 +1004,51 @@ async function reportProblem(env, problems, healed) {
   return true;
 }
 
+
+// ----------------------------------------------------------------- KV write meter
+// Counts put/delete calls per UTC day (KV free tier resets 00:00 UTC). Counted in memory,
+// flushed to one KV key every 5 writes and by the health cron, so the meter costs ~20% extra writes.
+const METER = { day: "", pending: 0 };
+function utcDay() { return new Date().toISOString().slice(0, 10); }
+async function meterFlush(kv) {
+  const day = utcDay();
+  if (METER.day !== day) { METER.day = day; METER.pending = 0; }
+  if (!METER.pending) return;
+  const n = METER.pending; METER.pending = 0;
+  const key = "meter:" + day;
+  const cur = parseInt((await kv.get(key)) || "0", 10);
+  await kv.put(key, String(cur + n + 1), { expirationTtl: 172800 });
+}
+function meterEnv(env, ctx) {
+  const kv = env.BOT_STATE;
+  const wrapped = new Proxy(kv, {
+    get(t, p) {
+      if (p === "put" || p === "delete") {
+        return async (...a) => {
+          const day = utcDay();
+          if (METER.day !== day) { METER.day = day; METER.pending = 0; }
+          METER.pending++;
+          const out = await t[p](...a);
+          if (METER.pending >= 5) { const f = meterFlush(t).catch(() => {}); if (ctx) ctx.waitUntil(f); else await f; }
+          return out;
+        };
+      }
+      const v = t[p]; return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+  return new Proxy(env, { get(t, p) { return p === "BOT_STATE" ? wrapped : t[p]; } });
+}
+async function kvUsage(env) {
+  const raw = parseInt((await env.BOT_STATE.get("meter:" + utcDay())) || "0", 10);
+  const writes = raw + (METER.day === utcDay() ? METER.pending : 0);
+  return { kv_writes_today: writes, kv_write_limit: 1000, kv_alert_at: 700, kv_alert: writes >= 700, kv_day_utc: utcDay(), kv_note: "counted by the worker, may undercount by a few; resets 00:00 UTC" };
+}
+
 // ----------------------------------------------------------------- entry
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env0, ctx) {
+    const env = meterEnv(env0, ctx);
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
     if (url.pathname === "/fake-bridge" && request.method === "POST") {
@@ -1056,7 +1107,8 @@ export default {
     if (url.pathname === "/health/run" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const { problems, healed } = await healthCheck(env);
       if (problems.length || healed.length) await reportProblem(env, problems, healed);
-      return Response.json({ problems, healed });
+      await meterFlush(env0.BOT_STATE).catch(() => {});
+      return Response.json({ problems, healed, ...(await kvUsage(env0)) });
     }
     if (url.pathname !== "/webhook") return new Response("not found", { status: 404 });
     if (request.method !== "POST") return new Response("method", { status: 405 });
@@ -1076,8 +1128,10 @@ export default {
     })());
     return new Response("ok");
   },
-  async scheduled(event, env, ctx) {
+  async scheduled(event, env0, ctx) {
+    const env = meterEnv(env0, ctx);
     const { problems, healed } = await healthCheck(env);
+    await meterFlush(env0.BOT_STATE).catch(() => {});
     if (problems.length || healed.length) await reportProblem(env, problems, healed);
   },
 };
