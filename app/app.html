@@ -39,7 +39,7 @@ body{min-height:100vh;padding-bottom:92px;background:radial-gradient(900px 420px
 .row .m span{font-size:12px;color:var(--mut)}
 .ico{width:38px;height:38px;border-radius:12px;background:var(--card2);display:grid;place-items:center;font-size:18px;flex:none}
 .sm{border:0;background:var(--card2);color:var(--tx);border-radius:11px;width:36px;height:36px;font-size:16px;cursor:pointer;border:1px solid var(--line)}
-.sm.bad{color:var(--bad)}
+.sm.bad{color:var(--mut)}.sm.bad:active{color:var(--bad)}
 .empty{text-align:center;color:var(--mut);padding:50px 20px;font-size:14px;line-height:1.8}
 .empty i{display:block;font-style:normal;font-size:40px;margin-bottom:6px;opacity:.8}
 .tot{border-radius:22px;padding:18px;background:var(--card);border:1px solid var(--line);margin-bottom:12px}
@@ -235,14 +235,89 @@ body{font-size:13.5px}
 .call .rb.end{background:#e5484d;border:0;color:#fff}
 .vsel{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:3px;margin-top:6px}.vsel button{border:0;background:transparent;color:var(--mut);font:600 12px Cairo,system-ui;border-radius:99px;padding:5px 18px;cursor:pointer}.vsel button.on{background:rgba(217,180,90,.18);color:var(--gold2)}
 .call .lat{font-size:11px;color:var(--mut);margin-top:8px;min-height:14px}
+
+/* ===== V2 design system: calm, light, compact ===== */
+:root{--bg:#0e0f13;--card:#16181e;--card2:#1c1f26;--line:rgba(255,255,255,.07);--gold:#cfae63;--gold2:#e6cf94;--tx:#ecebe6;--mut:#8b8e99;--ok:#58c58f;--bad:#e5726f;--r1:10px;--r2:14px;--r3:18px}
+body{background:var(--bg);padding-bottom:calc(64px + max(env(safe-area-inset-bottom),var(--sab)));font-size:14px}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(520px 260px at 85% -8%,rgba(207,174,99,.07),transparent 70%)}
+.page{padding:6px 16px 0}
+@keyframes in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+/* home */
+.top{padding:calc(14px + var(--sat)) 20px 2px;gap:12px}
+.logo{width:38px;height:38px;border-radius:12px;font-size:17px;background:var(--card);border:1px solid var(--line);color:var(--gold2);box-shadow:none}
+.hi h1{font-size:17px;font-weight:700;letter-spacing:0}
+.hi p{font-size:12px;margin:1px 0 0}
+.hero{margin-top:14px;border-radius:var(--r2);padding:12px 14px;background:var(--card);border:1px solid var(--line);box-shadow:none;display:flex;align-items:center;gap:12px}
+.hero small{display:block;font-size:11px;color:var(--mut);opacity:1}
+.hero b{font-size:13.5px;font-weight:600;margin:1px 0 0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero>div{flex:1;min-width:0}
+.btn{border-radius:var(--r1);padding:8px 14px;font-size:12.5px;font-weight:600;box-shadow:none;background:var(--gold);color:#1b1608}
+.btn.ghost{background:var(--card2);color:var(--tx)}
+.stats{display:flex;margin-top:8px;background:var(--card);border:1px solid var(--line);border-radius:var(--r2);gap:0;padding:10px 0}
+.stat{flex:1;background:none;border:0;border-radius:0;padding:0 4px;border-inline-start:1px solid var(--line)}
+.stat:first-child{border-inline-start:0}
+.stat b{font-size:15px;font-weight:700;color:var(--tx);line-height:1.3}.stat span{line-height:1.3}
+.stat span{font-size:10.5px}
+.sec{margin:20px 4px 8px;font-size:11.5px;color:var(--mut);font-weight:600;letter-spacing:.2px}
+.grp{background:var(--card);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden}
+.tool{display:flex;align-items:center;gap:12px;padding:9px 12px;cursor:pointer;transition:background .15s;border-top:1px solid var(--line)}
+.tool:first-child{border-top:0}
+.tool:active{background:var(--card2)}
+.tool .ti{width:32px;height:32px;border-radius:10px;background:var(--card2);color:var(--gold);display:grid;place-items:center;flex:none}
+.tool .tx{flex:1;min-width:0;line-height:1.4}.tool .tx b,.tool .tx span{line-height:1.4}
+.tool b{display:block;font-size:13.5px;font-weight:600}
+.tool span{display:block;font-size:11.5px;color:var(--mut);margin-top:1px}
+.tool .ch{color:var(--mut);opacity:.6;flex:none}
+/* tabs */
+.tabs{padding:6px 8px calc(6px + max(env(safe-area-inset-bottom),var(--sab)));background:rgba(14,15,19,.92);border-top:1px solid var(--line);gap:0}
+.tab{background:none!important;border-radius:0;padding:5px 0;font-size:10.5px;font-weight:600;color:var(--mut);position:relative}
+.tab i{width:20px;height:20px;margin:0 auto 2px}
+.tab.on{color:var(--gold2)}
+.tab.on::before{content:"";position:absolute;top:-7px;left:34%;right:34%;height:2px;border-radius:2px;background:var(--gold)}
+/* lists, rows */
+.row{border-radius:var(--r2);padding:11px 12px;margin-bottom:8px;gap:10px}
+.row .m b{font-size:13.5px}
+.row .m span{font-size:11.5px}
+.ico{width:34px;height:34px;border-radius:10px;font-size:16px}
+.sm{width:32px;height:32px;border-radius:10px;background:transparent;border:1px solid var(--line)}
+.empty{padding:44px 20px;font-size:13px;color:var(--mut)}
+.tot,.dc,.lg,.sum,.fc{border-radius:var(--r2);background:var(--card);border:1px solid var(--line)}
+.sum{background:var(--card)}
+.sum .t b,.tot b{font-size:24px;color:var(--tx)}
+.seg{background:var(--card);border:1px solid var(--line);border-radius:var(--r2);padding:3px;gap:2px;margin:6px 0 12px}
+.seg button{border-radius:11px;padding:7px 2px;font-size:11px;font-weight:600}
+.seg button.on{background:var(--card2);color:var(--gold2);box-shadow:none}
+.fil button{border-radius:99px;padding:5px 12px;font-size:11.5px}
+.fil button.on{background:var(--card2);border-color:var(--line);color:var(--gold2)}
+.pill{font-size:10.5px;padding:2px 9px}
+.dc .h b{font-size:14px}
+/* chat */
+.cbar{padding:8px 14px 6px;border-bottom:1px solid var(--line)}
+.cbar .ttl b{font-size:14px;font-weight:600;color:var(--tx)}
+.cbar .sm.i{width:34px;height:34px;border:0;background:transparent;color:var(--mut)}
+.runb{font-size:10.5px;padding:1px 8px;border-color:rgba(207,174,99,.35)}
+.mc{padding:14px 14px 8px;gap:8px}
+.b{max-width:88%;padding:9px 13px;border-radius:var(--r3);font-size:14px;line-height:1.7}
+.b.u{background:rgba(207,174,99,.16);color:var(--tx);border:1px solid rgba(207,174,99,.22);font-weight:500;border-bottom-right-radius:6px}
+.b.a{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:6px}
+.chip{border-radius:99px;padding:6px 12px;font-size:12px;border-color:var(--line);color:var(--gold2);background:var(--card)}
+.comp{padding:8px 12px calc(10px);gap:6px;align-items:flex-end;background:var(--bg);border-top:1px solid var(--line)}
+.comp textarea{border-radius:20px;min-height:40px;padding:9px 14px;font-size:14px;background:var(--card);border-color:var(--line)}
+.comp textarea:focus{border-color:rgba(207,174,99,.5)}
+.send{width:40px;height:40px;background:var(--gold);color:#1b1608}
+.send.mic{background:transparent;border:0;color:var(--mut)}
+.send.mic.rec{background:#e5484d;color:#fff}
+.sheet{background:var(--card);border-radius:20px 20px 0 0}
+.sheet h3{color:var(--tx);font-size:14px}
+#p-chat.on{bottom:calc(60px + max(env(safe-area-inset-bottom),var(--sab)))}
+.welc{border-radius:var(--r2);border-color:var(--line);padding:12px}
 </style></head><body>
-<div class="top"><div class="logo">إ</div><div class="hi"><h1 id="hi">إرث</h1><p>مساعدك الشخصي</p></div></div>
+<div class="top"><div class="logo" data-i="spark" data-s="18"></div><div class="hi"><h1 id="hi">إرث</h1><p id="hip">مساعدك الشخصي</p></div></div>
 
 <div class="page on" id="p-home">
- <div class="hero" id="hero"><small>كمّل من وقفت</small><b id="heroT">ابدأ محادثة جديدة</b><button class="btn" onclick="show('chat')"><span data-i="chat" data-s="17"></span> افتح الشات</button></div>
+ <div class="hero" id="hero"><div><small>كمّل من وقفت</small><b id="heroT">ابدأ محادثة جديدة</b></div><button class="btn" onclick="show('chat')">افتح</button></div>
  <div class="stats" id="stats"></div>
- <div class="sec">اعمل حاجة دلوقتي</div>
- <div class="grid" id="tools"></div>
+ <div id="tools"></div>
 </div>
 <div class="page" id="p-chat"><div class="cbar"><button class="ttl" onclick="openSheet()"><b id="ctitle">محادثة جديدة</b><span data-i="chev" data-s="15"></span><span id="runb" class="runb" style="display:none"></span></button><button class="sm i" onclick="startCall()" aria-label="مكالمة"><span data-i="phone" data-s="17"></span></button><button class="sm i" onclick="newChat()" aria-label="محادثة جديدة"><span data-i="plus" data-s="18"></span></button></div><div id="strip" class="strip" style="display:none"></div><div id="msgs"></div>
 <div class="comp"><input type="file" id="fil" style="display:none" accept="image/*,.csv,.tsv,.xlsx,.xlsm,.json,.txt,.docx,.pdf,.md" onchange="pickF(this)"><button class="send mic" onclick="document.getElementById('fil').click()" aria-label="إرفاق"><span data-i="paper" data-s="18"></span></button><textarea id="inp" rows="1" placeholder="اكتب لإرث..."></textarea><button class="send mic" id="micb" onclick="dictate()"><span data-i="mic" data-s="18"></span></button><button class="send" onclick="sendT()"><span data-i="send" data-s="20"></span></button></div></div>
@@ -263,7 +338,7 @@ var TG=window.Telegram&&Telegram.WebApp;if(TG){TG.ready();TG.expand();try{TG.req
 
 function insets(){var s=(TG&&TG.safeAreaInset)||{},c=(TG&&TG.contentSafeAreaInset)||{};var t=(s.top||0)+(c.top||0),b=(s.bottom||0)+(c.bottom||0);if(TG&&TG.isFullscreen&&t<60)t=Math.max(t,76);var SM=/[?&]sat=(\d+)/.exec(Q);if(SM)t=+SM[1];var r=document.documentElement.style;r.setProperty('--sat',t+'px');r.setProperty('--sab',b+'px')}
 if(TG){insets();['safeAreaChanged','contentSafeAreaChanged','fullscreenChanged','viewportChanged'].forEach(function(ev){try{TG.onEvent(ev,insets)}catch(e){}});setTimeout(insets,400);setTimeout(insets,1500)}
-var IC={chev:'<path d="M6 9l6 6 6-6"/>',vol:'<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',micoff:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3M4 4l16 16"/>',list:'<path d="M4 6h16M4 12h16M4 18h10"/>',file2:'',home:'<path d="M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',chat:'<path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',brief:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 012-2h2a2 2 0 012 2v2M3 13h18"/>',image:'<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',file:'<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',doc:'<path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',video:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',code:'<path d="M8 8l-5 4 5 4M16 8l5 4-5 4M14 5l-4 14"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',bell:'<path d="M6 17V11a6 6 0 1112 0v6l2 2H4z"/><path d="M10 21h4"/>',wallet:'<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',deal:'<path d="M3 12l5-5 4 3 5-4 4 3v6l-5 4-4-2-5 3-4-3z"/>',plus:'<path d="M12 5v14M5 12h14"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',down:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',send:'<path d="M3 11l18-8-8 18-2-8z"/>',check:'<path d="M5 12l5 5 9-10"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',phone:'<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>',spark:'<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',paper:'<path d="M20 12l-8 8a5 5 0 01-7-7l9-9a3.500 3.500 0 015 5l-9 9a2 2 0 01-3-3l8-8"/>',work:'<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>'};
+var IC={chevl:'<path d="M15 6l-6 6 6 6"/>',poem:'<path d="M20 4c-6 0-11 4-12 11l-2 5 5-2c7-1 11-6 11-12zM9 15l6-6"/>',chart:'<path d="M5 20V10M12 20V4M19 20v-7"/>',chev:'<path d="M6 9l6 6 6-6"/>',vol:'<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',micoff:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3M4 4l16 16"/>',list:'<path d="M4 6h16M4 12h16M4 18h10"/>',file2:'',home:'<path d="M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',chat:'<path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',brief:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 012-2h2a2 2 0 012 2v2M3 13h18"/>',image:'<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',file:'<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',doc:'<path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',video:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',code:'<path d="M8 8l-5 4 5 4M16 8l5 4-5 4M14 5l-4 14"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',bell:'<path d="M6 17V11a6 6 0 1112 0v6l2 2H4z"/><path d="M10 21h4"/>',wallet:'<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',deal:'<path d="M3 12l5-5 4 3 5-4 4 3v6l-5 4-4-2-5 3-4-3z"/>',plus:'<path d="M12 5v14M5 12h14"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',down:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',send:'<path d="M3 11l18-8-8 18-2-8z"/>',check:'<path d="M5 12l5 5 9-10"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',phone:'<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>',spark:'<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',paper:'<path d="M20 12l-8 8a5 5 0 01-7-7l9-9a3.500 3.500 0 015 5l-9 9a2 2 0 01-3-3l8-8"/>',work:'<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>'};
 function ic(n,s){return '<svg class="ic" width="'+(s||22)+'" height="'+(s||22)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+(IC[n]||'')+'</svg>'}
 var Q=location.search||'';
 var ADM=(/[?&]adm=([^&]+)/.exec(location.search||'')||[])[1]||'';
@@ -275,10 +350,10 @@ function api(a,x){if(/demo=1/.test(Q))return Promise.resolve(DM[a]||{out:[{text:
 var _tt;function toast(t){var e=document.getElementById('toast');if(!e){e=document.createElement('div');e.id='toast';document.body.appendChild(e)}e.textContent=t;e.className='toast on';clearTimeout(_tt);_tt=setTimeout(function(){e.className='toast'},2200)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function nf(n){return Number(n).toLocaleString('ar-EG')}
-var TOOLS=[['/imagine','image','صورة من وصف','ارسم أي فكرة'],['/search','search','بحث في النت','إجابة بمصادر حقيقية'],['/pdf','file','ملف PDF','تقرير جاهز'],['/excel','table','إكسل','جدول وحسابات'],['/word','doc','وورد','مستند منسق'],['/site','globe','موقع','صفحة كاملة'],['/video','video','فيديو','من صورك'],['/poem','edit','شعر ونشيد','كلمات بس، من غير موسيقى'],['/code','code','كود','اكتب وشغّل'],['/edit','edit','تعديل صورة','بالوصف'],['/history','clock','السجل','كل محادثاتك']];
-function go(cmd){hap('medium');show('chat');newChat().then(function(){if(cmd)sendText(cmd,CID)})}
-document.getElementById('tools').innerHTML=TOOLS.map(function(t){return '<div class="tile" onclick="go(\''+t[0]+'\')"><i>'+ic(t[1],26)+'</i><div><b>'+t[2]+'</b><br><span>'+t[3]+'</span></div></div>'}).join('');
-function show(p){document.querySelectorAll('.page').forEach(function(e){e.classList.toggle('on',e.id==='p-'+p)});document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.dataset.p===p)});hap('light');window.scrollTo(0,0);document.body.classList.toggle('chatmode',p==='chat');if(p==='chat')initChat();if(p==='hist')loadHist();if(p==='work')loadWork();}
+var TOOLS=[['اكتب وأنتج',[['/pdf','file','ملف PDF','تقرير أو مستند جاهز'],['/word','doc','وورد','مستند منسق'],['/excel','table','إكسل','جداول وحسابات'],['/poem','poem','شعر ونشيد','كلمات فقط']]],['صور وفيديو',[['/imagine','image','صورة من وصف','ارسم أي فكرة'],['/edit','edit','تعديل صورة','بالوصف'],['/video','video','فيديو من صورك','من 2 لـ 10 صور']]],['ابني وحلّل',[['/site','globe','موقع أو أداة','صفحة كاملة تشتغل'],['/code','code','كود','اكتب وشغّل'],['@file','chart','تحليل ملف','CSV وإكسل وPDF']]],['اعرف',[['/search','search','بحث في النت','إجابة بمصادر']]]];
+function go(cmd){hap('medium');if(cmd==='@file'){show('chat');document.getElementById('fil').click();return}show('chat');newChat().then(function(){if(cmd)sendText(cmd,CID)})}
+document.getElementById('tools').innerHTML=TOOLS.map(function(g){return '<div class="sec">'+g[0]+'</div><div class="grp">'+g[1].map(function(t){return '<div class="tool" onclick="go(\''+t[0]+'\')"><div class="ti">'+ic(t[1],18)+'</div><div class="tx"><b>'+t[2]+'</b><span>'+t[3]+'</span></div><div class="ch">'+ic('chevl',16)+'</div></div>'}).join('')+'</div>'}).join('');
+function show(p){document.querySelectorAll('.page').forEach(function(e){e.classList.toggle('on',e.id==='p-'+p)});document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.dataset.p===p)});hap('light');window.scrollTo(0,0);document.body.classList.toggle('chatmode',p==='chat');var hh=document.getElementById('hi'),hp=document.getElementById('hip');if(hh){if(!window.HI0)window.HI0=[hh.textContent,hp.textContent];var T={hist:['السجل','كل محادثاتك'],work:['شغلي','مصاريف وصفقات وعملاء وتذكيرات']};if(T[p]){hh.textContent=T[p][0];hp.textContent=T[p][1]}else{hh.textContent=window.HI0[0];hp.textContent=window.HI0[1]}}if(p==='chat')initChat();if(p==='hist')loadHist();if(p==='work')loadWork();}
 document.querySelectorAll('.tab').forEach(function(e){e.onclick=function(){show(e.dataset.p)}});
 function welcome(d){var w=document.getElementById('welc');var seen=0;try{seen=localStorage.getItem('erth_seen')}catch(e){}if(d.hist||seen){if(w)w.remove();return}if(w)return;w=document.createElement('div');w.id='welc';w.className='welc';w.innerHTML='<button class="x" onclick="closeWelc()">×</button><b>ابدأ من هنا</b><p>اكتب أو كلّمني، وأنا أنفّذ: صور، ملفات، مواقع، تذكيرات وغيرها.</p><div class="chips"><button class="chip" onclick="closeWelc();go(\'\')">اسألني أي حاجة</button><button class="chip" onclick="closeWelc();go(\'/imagine\')">ارسم صورة</button><button class="chip" onclick="closeWelc();go(\'\');setTimeout(startCall,900)">كلّمني صوت</button></div>';var h=document.getElementById('hero');h.parentNode.insertBefore(w,h)}
 function closeWelc(){try{localStorage.setItem('erth_seen','1')}catch(e){}var w=document.getElementById('welc');if(w)w.remove()}
