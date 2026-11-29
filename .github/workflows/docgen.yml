@@ -49,7 +49,7 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_STATE_TOKEN: ${{ secrets.STATE_PAT }}
-          GH_STATE_REPO: stickerbot-instinct/bot-state
+          GH_STATE_REPO: abdelrahmankhedr1998/erth-bot
           PACK_AUTHOR: Sticker Bot
           CHAT_ID: ${{ inputs.chat_id }}
           KIND: ${{ inputs.kind }}

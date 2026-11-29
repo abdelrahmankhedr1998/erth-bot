@@ -1191,7 +1191,7 @@ async function dispatchDocJob(env, chatId, kind, payload) {
   }
   if (env.__cap && !env.__app) return true;
   if (fake) return true;
-  const r = await fetch("https://api.github.com/repos/stickerbot-instinct/sticker-bot/actions/workflows/docgen.yml/dispatches", {
+  const r = await fetch("https://api.github.com/repos/abdelrahmankhedr1998/erth-bot/actions/workflows/docgen.yml/dispatches", {
     method: "POST",
     headers: { Authorization: `token ${env.GH_PAT}`, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "erth-worker" },
     body: JSON.stringify({ ref: "main", inputs: { chat_id: String(chatId), kind, payload: String(payload).slice(0, 60000), job } }),
