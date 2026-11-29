@@ -98,6 +98,11 @@ class TelegramAPI:
                 chunks.append(chunk)
         return b"".join(chunks)
 
+    def send_voice(self, chat_id: int, data: bytes, caption: str | None = None) -> dict:
+        files = {"voice": ("voice.ogg", data, "audio/ogg")}
+        return self.call("sendVoice", files=files, chat_id=chat_id, caption=caption,
+                         parse_mode="HTML")
+
     def send_photo(self, chat_id: int, data: bytes, caption: str | None = None) -> dict:
         files = {"photo": ("image.jpg", data, "image/jpeg")}
         return self.call("sendPhoto", files=files, chat_id=chat_id, caption=caption,

@@ -33,6 +33,7 @@ from flask import Flask, jsonify, request
 
 import ai
 import links
+import voice
 import websearch
 import docxgen
 import pdfgen
@@ -127,7 +128,7 @@ def menu_keyboard() -> dict:
         [{"text": "ملف إكسل", "callback_data": "m:xlsx"}],
         [{"text": "ملف وورد", "callback_data": "m:docx"}],
         [{"text": "ستيكرات", "callback_data": "m:stickers"}],
-        [{"text": "قريبًا: صوت، فيديو، كودينج، مونتاج", "callback_data": "m:soon"}],
+        [{"text": "قريبًا: فيديو، كودينج، مونتاج", "callback_data": "m:soon"}],
     ]
     if links.google_ready():
         rows.insert(6, [{"text": "الروابط", "callback_data": "m:links"}])
@@ -588,6 +589,101 @@ def handle_document(chat_id: int, kind: str, request_text: str, from_menu: bool 
 # --------------------------------------------------------------------------- routing
 
 
+def route_plain_text(chat_id: int, text: str) -> bool:
+    """Route one plain-text message. Returns True when a handler took it."""
+    section = ai.get_section(chat_id)
+    doc = extract_doc_request(text)
+    if doc is not None:
+        was_menu = section in ("pdf", "xlsx", "docx")
+        if was_menu:
+            ai.set_section(chat_id, None)
+        log.info("route=document/%s chat_id=%s", doc[0], chat_id)
+        handle_document(chat_id, doc[0], doc[1], from_menu=was_menu)
+        return True
+    if section in ("pdf", "xlsx", "docx"):
+        ai.set_section(chat_id, None)
+        log.info("route=document/%s chat_id=%s", section, chat_id)
+        handle_document(chat_id, section, text, from_menu=True)
+        return True
+    prompt = extract_image_prompt(text)
+    if prompt is not None:
+        was_menu = section == "image"
+        if was_menu:
+            ai.set_section(chat_id, None)
+        log.info("route=imagine chat_id=%s", chat_id)
+        handle_imagine(chat_id, prompt, from_menu=was_menu)
+        return True
+    if section == "image":
+        ai.set_section(chat_id, None)
+        log.info("route=imagine chat_id=%s", chat_id)
+        handle_imagine(chat_id, text, from_menu=True)
+        return True
+    if section == "stickers":
+        api.send_message(chat_id, "ابعت الصور أو الفيديوهات 🩹 ولما تخلص ابعت /done")
+        return True
+    if section == "search":
+        ai.set_section(chat_id, None)
+        log.info("route=search chat_id=%s", chat_id)
+        handle_search(chat_id, text, from_menu=True)
+        return True
+    if section == "links":
+        try:
+            email = links.exchange_code(chat_id, text)
+        except ValueError:
+            api.send_message(chat_id, "الكود مش شغال. اتأكد إنك نسخته كله من الصفحة وجرب تاني.")
+            return True
+        ai.set_section(chat_id, None)
+        api.send_message(chat_id, "اتربط ✅" + (f" ({email})" if email else ""))
+        send_links(chat_id)
+        return True
+    sq = extract_search_request(text)
+    if sq is not None:
+        log.info("route=search chat_id=%s", chat_id)
+        handle_search(chat_id, sq)
+        return True
+    log.info("route=chat chat_id=%s", chat_id)
+    handle_chat(chat_id, text)
+    return True
+    return False
+
+
+def handle_voice(chat_id: int, media: dict) -> None:
+    """Voice note in -> transcribe -> route like text -> voice reply on top."""
+    if not voice.voice_ready():
+        api.send_message(chat_id, "الصوت مش متاح دلوقتي، ابعتلي كتابة.")
+        return
+    typing(chat_id, "record_voice")
+    try:
+        audio = api.download_file(media["file_id"])
+    except TelegramError:
+        api.send_message(chat_id, "مش قادر أنزّل الفويس من تليجرام، جرب تاني.")
+        return
+    transcript = voice.transcribe(audio)
+    if not transcript:
+        api.send_message(chat_id, "مسمعتش الرسالة كويس، جرب تاني بصوت أوضح.")
+        return
+    log.info("route=voice chat_id=%s", chat_id)
+    captured: list[str] = []
+    original = api.send_message
+
+    def capture(cid: int, text: str, **kw):
+        if cid == chat_id and text:
+            captured.append(text)
+        return original(cid, text, **kw)
+
+    api.send_message = capture
+    try:
+        route_plain_text(chat_id, transcript)
+    finally:
+        api.send_message = original
+    reply = captured[-1] if captured else ""
+    if reply and len(reply) <= voice.MAX_TTS_CHARS and not reply.startswith(("الكود مش شغال",)):
+        try:
+            api.send_voice(chat_id, voice.speak(reply))
+        except Exception:
+            log.warning("voice reply failed for chat %s", chat_id)
+
+
 def handle_message(msg: dict) -> None:
     chat_id = msg["chat"]["id"]
     if not is_allowed(chat_id):
@@ -629,7 +725,9 @@ def handle_message(msg: dict) -> None:
         elif command == "/text":
             ai.set_section(chat_id, "chat")
             api.send_message(chat_id, SECTION_PROMPTS["chat"])
-        elif command in ("/audio", "/videos", "/coding", "/montage"):
+        elif command == "/audio":
+            api.send_message(chat_id, "ابعتلي فويس نوت عادي وهفهمك وأرد عليك بصوتي 🎤")
+        elif command in ("/videos", "/coding", "/montage"):
             api.send_message(chat_id, SOON_TEXT)
         elif command == "/mode":
             mode = ai.set_mode(chat_id, argument)
@@ -710,64 +808,16 @@ def handle_message(msg: dict) -> None:
             api.send_message(chat_id, "ابعت صورة أو فيديو (أو ملف webp/png).")
         return
 
-    if msg.get("voice") or msg.get("audio") or msg.get("video_note"):
-        api.send_message(chat_id, "الصوت لسه جاي قريب. ابعتلي كتابة أو صورة.")
+    if msg.get("voice") or msg.get("video_note"):
+        handle_voice(chat_id, msg.get("voice") or msg.get("video_note"))
+        return
+    if msg.get("audio"):
+        api.send_message(chat_id, "ابعتها كفويس نوت (من المايك) مش كملف صوتي.")
         return
 
     if text:
-        section = ai.get_section(chat_id)
-        doc = extract_doc_request(text)
-        if doc is not None:
-            was_menu = section in ("pdf", "xlsx", "docx")
-            if was_menu:
-                ai.set_section(chat_id, None)
-            log.info("route=document/%s chat_id=%s", doc[0], chat_id)
-            handle_document(chat_id, doc[0], doc[1], from_menu=was_menu)
+        if route_plain_text(chat_id, text):
             return
-        if section in ("pdf", "xlsx", "docx"):
-            ai.set_section(chat_id, None)
-            log.info("route=document/%s chat_id=%s", section, chat_id)
-            handle_document(chat_id, section, text, from_menu=True)
-            return
-        prompt = extract_image_prompt(text)
-        if prompt is not None:
-            was_menu = section == "image"
-            if was_menu:
-                ai.set_section(chat_id, None)
-            log.info("route=imagine chat_id=%s", chat_id)
-            handle_imagine(chat_id, prompt, from_menu=was_menu)
-            return
-        if section == "image":
-            ai.set_section(chat_id, None)
-            log.info("route=imagine chat_id=%s", chat_id)
-            handle_imagine(chat_id, text, from_menu=True)
-            return
-        if section == "stickers":
-            api.send_message(chat_id, "ابعت الصور أو الفيديوهات 🩹 ولما تخلص ابعت /done")
-            return
-        if section == "search":
-            ai.set_section(chat_id, None)
-            log.info("route=search chat_id=%s", chat_id)
-            handle_search(chat_id, text, from_menu=True)
-            return
-        if section == "links":
-            try:
-                email = links.exchange_code(chat_id, text)
-            except ValueError:
-                api.send_message(chat_id, "الكود مش شغال. اتأكد إنك نسخته كله من الصفحة وجرب تاني.")
-                return
-            ai.set_section(chat_id, None)
-            api.send_message(chat_id, "اتربط ✅" + (f" ({email})" if email else ""))
-            send_links(chat_id)
-            return
-        sq = extract_search_request(text)
-        if sq is not None:
-            log.info("route=search chat_id=%s", chat_id)
-            handle_search(chat_id, sq)
-            return
-        log.info("route=chat chat_id=%s", chat_id)
-        handle_chat(chat_id, text)
-        return
 
     api.send_message(chat_id, UNKNOWN_TEXT)
 
