@@ -100,7 +100,7 @@ const SECTION_PROMPTS = {
   stickers: "ابعت الصور أو الفيديوهات، ولما تخلص ابعت /done",
   site: "اكتبلي الموقع عايزه يبقى عن إيه وأنا أعمله وأديك اللينك",
   montage: "ابعت الصور اللي عايزها في الفيديو — من 2 لـ 10 صور — ولما تخلص ابعت /done",
-  code: "اكتبلي عايز كود يعمل إيه وأنا أكتبه وأشغله وأبعتلك النتيجة",
+  code: "اكتبلي عايز كود يعمل إيه وبأنهي لغة (Python, JavaScript, Bash, C, C++, Java, Go, Ruby, PHP)، أو ابعت كودك بين ``` وأنا أشغله وأبعتلك النتيجة الحقيقية",
 };
 const ANSWER_PROMPT =
   "أنت «إرث». صاحبك سألك سؤال بحث وده اللي لقيته على النت. جاوبه بالعامية المصرية، " +
@@ -1260,11 +1260,28 @@ async function handleMontageMedia(env, chatId, st, fileId) {
     : `استلمت ${n} ✅ — ابعت كمان، أو /done وأنا أجهز الفيديو.`);
 }
 
-const CODE_SYS =
-  "أنت مبرمج شاطر. هتاخد طلب المستخدم وتكتب سكربت Python 3 واحد كامل جاهز للتشغيل، من غير أي شرح " +
-  "ومن غير علامات كود — الكود بس. استخدم المكتبة القياسية بس، واطبع النتيجة بشكل واضح ومنظم. " +
-  "لو الطلب محتاج بيانات من النت أو من ملفات مش موجودة، حط تعليق في أول سطر توضح كده واكتب الكود " +
-  "على أساس بيانات تجريبية معقولة.";
+const LANG_DETECT = [
+  ["javascript", /(جافا\s*سكريبت|جافاسكريبت|javascript|node\.?js|\bnode\b|\bjs\b)/i],
+  ["cpp", /(سي\s*بلس\s*بلس|c\+\+|cpp)/i],
+  ["java", /(جافا|\bjava\b)/i],
+  ["go", /(\bgo\b|golang|جو لانج|بلغة جو)/i],
+  ["ruby", /(روبي|\bruby\b)/i],
+  ["php", /(\bphp\b|بي اتش بي)/i],
+  ["bash", /(\bbash\b|باش|شل سكريبت|shell)/i],
+  ["c", /(\bc\b|سي\s*(?=لغة|بلغة|كود|برنامج)|لغة سي|بلغة سي)/i],
+  ["python", /(بايثون|بايثن|python)/i],
+];
+const LANG_LABEL = { python: "Python", javascript: "JavaScript", bash: "Bash", c: "C", cpp: "C++", java: "Java", go: "Go", ruby: "Ruby", php: "PHP" };
+function codeSys(lang) {
+  const extra = lang === "java" ? " The public class must be named Main." : lang === "go" ? " Use package main with only the standard library." : lang === "python" ? " Use the standard library, plus matplotlib/pandas/numpy only if needed; save charts with plt.savefig('chart.png')." : "";
+  return `You are an expert programmer. Write ONE complete, runnable ${LANG_LABEL[lang]} program for the user's request. Output ONLY the code, no explanation, no code fences. Standard library only, no input(), no network, no files that don't exist. Print results clearly; text shown to the user can be in Egyptian Arabic. If the task needs unavailable data, use reasonable sample data.${extra}`;
+}
+function detectLang(text) {
+  const m = text.match(/^\s*(py|python|js|node|bash|sh|c|cpp|c\+\+|java|go|ruby|rb|php)\s+/i);
+  if (m) { const k = m[1].toLowerCase(); const map = { py: "python", js: "javascript", node: "javascript", sh: "bash", "c++": "cpp", rb: "ruby" }; return { lang: map[k] || k, rest: text.slice(m[0].length) }; }
+  for (const [l, re] of LANG_DETECT) if (re.test(text)) return { lang: l, rest: text };
+  return { lang: "python", rest: text };
+}
 
 function stripFences(raw) {
   let s = String(raw || "").trim();
@@ -1273,36 +1290,41 @@ function stripFences(raw) {
   return s;
 }
 
-async function handleCode(env, chatId, st, request, fromMenu) {
-  if (!request) {
-    await sendMsg(env, chatId, "اكتبلي عايز كود يعمل إيه، مثال:\n/code سكربت يحسب الفايدة المركبة على 50000 بنسبة 18% لمدة 3 سنين");
+async function handleCode(env, chatId, st, request0, fromMenu) {
+  if (!request0) {
+    await sendMsg(env, chatId, "اكتبلي عايز كود يعمل إيه وبأنهي لغة، مثال:\n/code سكربت يحسب الفايدة المركبة على 50000 بنسبة 18% لمدة 3 سنين\n/code js ترتيب قايمة أرقام\n\nاللغات: Python, JavaScript, Bash, C, C++, Java, Go, Ruby, PHP.\nولو معاك كود جاهز ابعته بين ``` وأنا أشغله وأصلحه لو فيه غلط.");
     return;
   }
-  const writeAck = await sendMsg(env, chatId, "بكتب الكود… ⏳");
-  await noteAck(env, chatId, writeAck);
-  let code;
-  try {
-    const msgs = [
-      { role: "system", content: CODE_SYS },
-      { role: "user", content: request },
-    ];
+  const { lang, rest } = detectLang(request0);
+  let request = rest;
+  let code = null;
+  const fence = request0.match(/```(\w*)\n?([\s\S]*?)```/);
+  let lang2 = lang;
+  if (fence && fence[2].trim().length > 5) {
+    code = fence[2].trim();
+    const tag = fence[1].toLowerCase();
+    const tm = { py: "python", python: "python", js: "javascript", javascript: "javascript", node: "javascript", sh: "bash", bash: "bash", c: "c", cpp: "cpp", java: "java", go: "go", rb: "ruby", ruby: "ruby", php: "php" };
+    if (tm[tag]) lang2 = tm[tag];
+    request = request0.replace(fence[0], "").trim() || "run this code";
+  }
+  const lg = lang2;
+  if (!code) {
+    const writeAck = await sendMsg(env, chatId, `بكتب الكود (${LANG_LABEL[lg]})… ⏳`);
+    await noteAck(env, chatId, writeAck);
     try {
-      code = stripFences(await geminiChat(env, msgs, { maxTokens: 1500, temperature: 0.4 }));
+      const msgs = [{ role: "system", content: codeSys(lg) }, { role: "user", content: request }];
+      try { code = stripFences(await geminiChat(env, msgs, { maxTokens: 2500, temperature: 0.3 })); }
+      catch (e) { console.log("code gemini: " + e.message); code = stripFences(await complete(env, msgs)); }
     } catch (e) {
-      console.log("code gemini: " + e.message);
-      code = stripFences(await complete(env, msgs));
+      console.log("code gen: " + e.message);
+      await sendMsg(env, chatId, "معرفتش أكتب الكود دلوقتي، جرب تاني بعد شوية.");
+      return;
     }
-  } catch (e) {
-    console.log("code gen: " + e.message);
-    await sendMsg(env, chatId, "معرفتش أكتب الكود دلوقتي، جرب تاني بعد شوية.");
-    return;
   }
-  if (!code || code.length < 10) {
-    await sendMsg(env, chatId, "معرفتش أطلع كود سليم، جرب تصيغ الطلب بشكل أوضح.");
-    return;
-  }
-  const ok = await dispatchDocJob(env, chatId, "run", JSON.stringify({ code, request: request.slice(0, 200) }));
-  const ack = await sendMsg(env, chatId, ok ? "بشغله وأبعتلك النتيجة… ⏳" : ERROR_TEXT);
+  if (!code || code.length < 10) { await sendMsg(env, chatId, "معرفتش أطلع كود سليم، جرب تصيغ الطلب بشكل أوضح."); return; }
+  const exp = Date.now() + 15 * 60e3;
+  const ok = await dispatchDocJob(env, chatId, "run", JSON.stringify({ code, lang: lg, request: request.slice(0, 200), exp, tok: await llmToken(env, exp), api: "https://erth-bot.erth-bot.workers.dev/llm/code" }));
+  const ack = await sendMsg(env, chatId, ok ? "بشغله وأبعتلك النتيجة… ⏳ (لو فيه خطأ هصلحه وأشغله تاني)" : ERROR_TEXT);
   if (ok) await noteAck(env, chatId, ack);
 }
 
@@ -1522,6 +1544,7 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "code") { await handleCode(env, chatId, st, text.replace(/^(اكتبلي|اكتب)\s+/, ""), false); return null; }
       if (it.kind === "menu") { await handleCallback(env, { id: "x", data: "m:" + it.arg, message: { chat: { id: chatId } }, from: { id: chatId } }); return null; }
       if (it.kind === "canned") { await sendMsg(env, chatId, it.arg); return null; }
       if (it.kind === "expense") { await handleExpenseText(env, chatId, st, text); return null; }
@@ -1630,6 +1653,7 @@ async function handleLinkExplain(env, chatId, st, text) {
 
 function detectIntent(t) {
   const x = t.trim();
+  if (/```/.test(x) || (/^(اكتب|اكتبلي|اكتبلى|اعملي|اعمللي|عايز|عاوز|ابني|برمجلي|شغللي|شغل)\s/.test(x) && /(كود|سكربت|سكريبت|برنامج|script|program)/i.test(x) && x.length < 600)) return { kind: "code" };
   if (/^(مسح المحادثة|امسح المحادثة|امسح الشات|ابدأ من جديد|نبدأ من جديد)$/.test(x)) return { kind: "menu", arg: "clear" };
   if (/^(محادثة جانبية|افتح محادثة جانبية|شات جانبي|محادثة جديدة|محادثاتي|المحادثات)$/.test(x)) return { kind: "menu", arg: /محادثاتي|المحادثات/.test(x) ? "chats" : "side" };
   if (/^(الرجوع للأساسية|ارجع للمحادثة الأساسية|ارجع للاساسية)$/.test(x)) return { kind: "menu", arg: "main" };

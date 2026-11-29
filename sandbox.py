@@ -5,6 +5,7 @@ with an empty environment and a private working folder. Secrets in the runner
 environment are never visible to it."""
 import os
 import shutil
+import sys
 import subprocess
 import tempfile
 
@@ -22,9 +23,8 @@ LANGS = {
     "go": ("main.go", "go run main.go"),
     "ruby": ("main.rb", "ruby main.rb"),
     "php": ("main.php", "php main.php"),
-    "rust": ("main.rs", "rustc -O -o main main.rs && ./main"),
 }
-LABEL = {"python": "Python", "javascript": "JavaScript", "bash": "Bash", "c": "C", "cpp": "C++", "java": "Java", "go": "Go", "ruby": "Ruby", "php": "PHP", "rust": "Rust"}
+LABEL = {"python": "Python", "javascript": "JavaScript", "bash": "Bash", "c": "C", "cpp": "C++", "java": "Java", "go": "Go", "ruby": "Ruby", "php": "PHP"}
 SKIP_EXT = {".py", ".js", ".sh", ".c", ".cpp", ".java", ".go", ".rb", ".php", ".rs", ".class", ".pyc"}
 KEEP_EXT = {".png", ".jpg", ".jpeg", ".svg", ".csv", ".txt", ".json", ".xlsx", ".pdf", ".html", ".md"}
 
@@ -38,7 +38,7 @@ def run(lang: str, code: str):
         fh.write(code)
     os.chmod(os.path.join(d, src), 0o644)
     env = [
-        "PATH=" + TOOLPATH + ":/home/runner/.cargo/bin", "HOME=" + d, "TMPDIR=" + d, "LANG=C.UTF-8", "LC_ALL=C.UTF-8",
+        "PATH=" + os.path.dirname(sys.executable) + ":" + TOOLPATH, "HOME=" + d, "TMPDIR=" + d, "LANG=C.UTF-8", "LC_ALL=C.UTF-8",
         "MPLBACKEND=Agg", "MPLCONFIGDIR=" + d, "GOCACHE=" + d + "/.gocache", "GOPATH=" + d + "/gopath", "GOFLAGS=-buildvcs=false",
         "GO111MODULE=off", "PYTHONIOENCODING=utf-8", "PYTHONDONTWRITEBYTECODE=1",
     ]
