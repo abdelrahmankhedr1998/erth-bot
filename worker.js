@@ -508,6 +508,7 @@ const POOL = [
   { id: "zai", key: "ZAI_API_KEY", run: (env, m, mt) => oaiChat("https://api.z.ai/api/paas/v4/chat/completions", env.ZAI_API_KEY, "glm-4.5-flash", m, (mt || MAX_REPLY_TOKENS) * 2, { thinking: { type: "disabled" } }) },
   { id: "groq2", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "qwen/qwen3.8-27b", m, (mt || MAX_REPLY_TOKENS) * 2) },
   { id: "nous", key: "NOUS_API_KEY", run: (env, m, mt) => oaiChat("https://inference-api.nousresearch.com/v1/chat/completions", env.NOUS_API_KEY, "tencent/hy4-flash:free", m, mt) },
+  { id: "kilo", run: (env, m, mt) => oaiChat("https://api.kilo.ai/api/gateway/chat/completions", "anonymous", "nvidia/nemotron-3-ultra-550b-a55b:free", m, (mt || MAX_REPLY_TOKENS) * 3) },
   { id: "@extra" },
   { id: "groq3", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "allam-2-7b", m, mt) },
   { id: "cfs", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-4-scout-17b-16e-instruct", mt) },
