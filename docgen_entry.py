@@ -117,7 +117,7 @@ DASH_SYS_EXTRA = (
     "title at the top, a row of 3-4 KPI numbers (totals, averages, top item) as big text boxes, then 3-4 meaningful charts (bar, line over time, pie/donut or top-N). "
     "LAYOUT EXACTLY: fig, axes = plt.subplots(2, 2, figsize=(16, 10), dpi=130); fig.subplots_adjust(top=0.78, bottom=0.08, left=0.07, right=0.97, hspace=0.5, wspace=0.22); title with fig.text(0.5, 0.965, ar(title), ha='center', fontsize=24, weight='bold'); the 4 KPIs with fig.text at y=0.88 (label, fontsize 14) and y=0.83 (value, fontsize 22, color #2a6fb0) at x=0.14,0.38,0.62,0.86 (ha='center'); exactly 4 charts, one per axes, no constrained_layout, no gridspec; rotate long x tick labels 30 degrees; the title must be Arabic only (no English words); format numbers with f'{v:,.0f}' via FuncFormatter (comma separators); use pandas freq 'ME' not 'M'. Choose the charts from the real columns, never invent data. Every Arabic string drawn on the figure (titles, labels, tick labels, legends) MUST be wrapped with the "
     "predefined function ar(text) (it shapes and reverses Arabic correctly; the font is already set). Format numbers with thousands separators. "
-    "Also save the cleaned table as data.xlsx. Print only a 5-line Arabic summary of the key insights with real numbers."
+    "Also save the cleaned table as data.xlsx (ws.sheet_view.rightToLeft = True when headers are Arabic, bold header row, auto column widths). Print the Arabic summary as plain text, never through ar(). Print only a 5-line Arabic summary of the key insights with real numbers."
 )
 
 ANALYZE_SYS = (
