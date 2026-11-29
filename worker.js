@@ -110,6 +110,7 @@ const ANSWER_PROMPT =
 
 // ----------------------------------------------------------------- telegram
 
+const CUR = new Map();
 async function tg(env, method, body) {
   if (method === "sendMessage" && !body.link_preview_options) body = { ...body, link_preview_options: { is_disabled: true } };
   if (env.__cap) { env.__cap.push({ method, body }); return { ok: true, result: { message_id: 1 } }; }
@@ -120,6 +121,7 @@ async function tg(env, method, body) {
   });
   const j = await r.json().catch(() => ({}));
   if (env.__rec && j.ok && j.result && j.result.message_id) env.__rec.push(j.result.message_id);
+  if (j.ok && j.result && j.result.message_id && body && body.chat_id != null && CUR.has(String(body.chat_id)) && /^send/.test(method) && env.CHAT) { try { await chatStub(env, body.chat_id).fetch("https://do/ids/add", { method: "POST", body: JSON.stringify({ id: CUR.get(String(body.chat_id)), ids: [j.result.message_id] }) }); } catch {} }
   if (!j.ok && env.__rec) env.__rec.push("ERR " + method + " " + JSON.stringify(j).slice(0, 200));
   if (!j.ok) console.log(`tg ${method} failed: ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
   return j;
@@ -189,8 +191,15 @@ async function getState(env, chatId) {
   return raw || EMPTY_STATE();
 }
 
+function pushH(st, ...items) {
+  st.history.push(...items);
+  st._lq = st._lq || [];
+  for (const i of items) st._lq.push({ r: i.role === "user" ? "u" : "a", x: String(i.content).slice(0, 2000), t: Date.now() });
+}
 async function putState(env, chatId, st) {
   st.history = (st.history || []).slice(-MAX_HISTORY);
+  const lq = st._lq; delete st._lq;
+  if (lq && lq.length && st.cur && env.CHAT && !env.__qa) { try { await chatStub(env, chatId).fetch("https://do/cv/append", { method: "POST", body: JSON.stringify({ id: st.cur, items: lq }) }); } catch (e) { console.log("cv append: " + e.message); } }
   if (env.CHAT) {
     try {
       const r = await chatStub(env, chatId).fetch("https://do/put", { method: "POST", body: JSON.stringify(st) });
@@ -260,6 +269,14 @@ export class ChatDO {
     if (p === "/remind/list") return Response.json((await this.s.storage.get("rem")) || []);
     if (p === "/remind/clear") { await this.s.storage.put("rem", []); await this.nextAlarm(); return new Response("ok"); }
     if (p === "/sent/pop") { const l = (await this.s.storage.get("sent")) || []; await this.s.storage.put("sent", []); return Response.json(l); }
+    if (p === "/cv/index") return Response.json((await this.s.storage.get("cvx")) || []);
+    if (p === "/cv/new") { const b = await req.json(); const x = (await this.s.storage.get("cvx")) || []; if (!x.some((e) => e.id === b.id)) { x.push({ id: b.id, title: null, ts: Date.now(), upd: Date.now(), n: 0 }); await this.s.storage.put("cvx", x); } if (b.seed && b.seed.length) { await this.s.storage.put("cv:" + b.id, b.seed); const e = x.find((q) => q.id === b.id); e.n = b.seed.length; await this.s.storage.put("cvx", x); } return Response.json({ ok: true }); }
+    if (p === "/cv/append") { const b = await req.json(); const k = "cv:" + b.id; const l = (await this.s.storage.get(k)) || []; l.push(...b.items); const cut = l.slice(-400); await this.s.storage.put(k, cut); const x = (await this.s.storage.get("cvx")) || []; let e = x.find((q) => q.id === b.id); if (!e) { e = { id: b.id, title: null, ts: Date.now(), upd: 0, n: 0 }; x.push(e); } e.upd = Date.now(); e.n = cut.length; await this.s.storage.put("cvx", x); return Response.json({ ok: true }); }
+    if (p === "/cv/get") { const id = new URL(req.url).searchParams.get("id"); return Response.json({ log: (await this.s.storage.get("cv:" + id)) || [], meta: ((await this.s.storage.get("cvx")) || []).find((e) => e.id === id) || null }); }
+    if (p === "/cv/title") { const b = await req.json(); const x = (await this.s.storage.get("cvx")) || []; const e = x.find((q) => q.id === b.id); if (e) { e.title = b.title; await this.s.storage.put("cvx", x); } return Response.json({ ok: !!e }); }
+    if (p === "/cv/del") { const id = new URL(req.url).searchParams.get("id"); const x = ((await this.s.storage.get("cvx")) || []).filter((e) => e.id !== id); await this.s.storage.put("cvx", x); await this.s.storage.delete("cv:" + id); await this.s.storage.delete("ids:" + id); return Response.json({ ok: true }); }
+    if (p === "/ids/add") { const b = await req.json(); const k = "ids:" + b.id; const l = (await this.s.storage.get(k)) || []; l.push(...b.ids); await this.s.storage.put(k, l.slice(-1500)); return Response.json({ ok: true }); }
+    if (p === "/ids/take") { const id = new URL(req.url).searchParams.get("id"); const l = (await this.s.storage.get("ids:" + id)) || []; await this.s.storage.delete("ids:" + id); return Response.json(l); }
     if (p === "/del") { await this.s.storage.deleteAll(); return new Response("ok"); }
     if (p === "/acquire") {
       const token = crypto.randomUUID();
@@ -549,7 +566,7 @@ async function chatReply(env, chatId, st, userText, opts) {
   try { const cur = await getState(env, chatId); st.history = cur.history || st.history; } catch {}
   if (FACT_RE.test(userText) && userText.length < 400) await extractFact(env, st, userText);
   try { const cur2 = await getState(env, chatId); st.history = cur2.history || st.history; if (cur2.facts && !st.facts) st.facts = cur2.facts; } catch {}
-  st.history.push({ role: "user", content: userText }, { role: "assistant", content: reply });
+  pushH(st, { role: "user", content: userText }, { role: "assistant", content: reply });
   if (st.history.length > MAX_HISTORY) compactAsync(env, chatId, st).catch((e) => console.log("compact: " + e.message));
   await putState(env, chatId, st);
   return reply;
@@ -787,7 +804,7 @@ const CONTRACT_SYS = "انت إرث. المستخدم بعتلك عقد أو ب�
 async function handleContractText(env, chatId, st, text) {
   await typing(env, chatId);
   const reply = await complete(env, [{ role: "system", content: CONTRACT_SYS }, { role: "user", content: text.slice(0, 9000) }], { maxTokens: 1500 });
-  st.history.push({ role: "user", content: "[عقد] " + text.slice(0, 200) }, { role: "assistant", content: reply });
+  pushH(st, { role: "user", content: "[عقد] " + text.slice(0, 200) }, { role: "assistant", content: reply });
   await putState(env, chatId, st);
   await sendLong(env, chatId, reply);
 }
@@ -855,7 +872,7 @@ async function handleVision(env, chatId, st, photo, caption, sysOverride) {
     } catch (e) { console.log("vision or: " + e.message); }
   }
   if (!reply) { await sendMsg(env, chatId, "مش قادر أقرا الصورة دلوقتي، جرب كمان شوية 🙏"); return; }
-  st.history.push({ role: "user", content: `[صورة] ${caption || ""}` }, { role: "assistant", content: reply });
+  pushH(st, { role: "user", content: `[صورة] ${caption || ""}` }, { role: "assistant", content: reply });
   await putState(env, chatId, st);
   await sendLong(env, chatId, reply);
 }
@@ -999,6 +1016,7 @@ async function sendAudioBytes(env, chatId, audio, caption) {
   fd.append("audio", new Blob([audio.bytes], { type: audio.mime }), "voice.wav");
   const r = await fetch(`${TG}${env.BOT_TOKEN}/sendAudio`, { method: "POST", body: fd });
   const j = await r.json().catch(() => ({}));
+  if (j.ok && j.result && CUR.has(String(chatId)) && env.CHAT) { try { await chatStub(env, chatId).fetch("https://do/ids/add", { method: "POST", body: JSON.stringify({ id: CUR.get(String(chatId)), ids: [j.result.message_id] }) }); } catch {} }
   return j.ok;
 }
 
@@ -1378,39 +1396,96 @@ async function handleLink(env, chatId, arg) {
 
 // ----------------------------------------------------------------- menu
 
-const TNAMES = ["محادثة ١", "محادثة ٢", "محادثة ٣", "محادثة ٤", "محادثة ٥", "محادثة ٦", "محادثة ٧", "محادثة ٨"];
-function curName(st) { return st.cur && st.cur !== "main" ? ((st.threads || []).find((t) => t.id === st.cur) || {}).name || "جانبية" : "الأساسية"; }
-function stash(st) {
-  if (!st.cur || st.cur === "main") st.mainHist = st.history || [];
-  else { const t = (st.threads || []).find((x) => x.id === st.cur); if (t) t.h = st.history || []; }
+const newConvId = () => "c" + Date.now().toString(36).slice(-6) + Math.random().toString(36).slice(2, 4);
+async function ensureConv(env, chatId, st) {
+  if (!st.cur) {
+    st.cur = newConvId();
+    const seed = (st.history || []).filter((h) => h && h.content).map((h) => ({ r: h.role === "user" ? "u" : "a", x: String(h.content).slice(0, 2000), t: Date.now() }));
+    if (env.CHAT) await chatStub(env, chatId).fetch("https://do/cv/new", { method: "POST", body: JSON.stringify({ id: st.cur, seed }) }).catch(() => {});
+    await putState(env, chatId, st);
+  }
+  CUR.set(String(chatId), st.cur);
 }
-function loadThread(st, id) {
-  stash(st);
-  if (id === "main") { st.history = st.mainHist || []; st.cur = "main"; }
-  else { const t = (st.threads || []).find((x) => x.id === id); st.history = t ? t.h || [] : []; st.cur = t ? id : "main"; }
-  st.section = null;
+const doj = (env, chatId, path, body) => chatStub(env, chatId).fetch("https://do" + path, body ? { method: "POST", body: JSON.stringify(body) } : undefined).then((r) => r.json()).catch(() => null);
+function dstr(ms) { return new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", day: "numeric", month: "short" }).format(new Date(ms)); }
+async function autoTitle(env, chatId, id, log) {
+  const firstU = (log.find((l) => l.r === "u") || {}).x || "محادثة";
+  let t = "";
+  try {
+    const ex = log.slice(0, 4).map((l) => (l.r === "u" ? "المستخدم: " : "إرث: ") + l.x.slice(0, 200)).join("\n");
+    t = await Promise.race([complete(env, [{ role: "user", content: "اكتب عنوان قصير جداً (2 لـ 5 كلمات) بالعربي للمحادثة دي، العنوان بس من غير علامات ترقيم ولا شرح:\n" + ex }], { maxTokens: 30 }), new Promise((_, rj) => setTimeout(() => rj(new Error("t")), 6000))]);
+    t = t.replace(/["'«»*#\n]/g, "").trim().slice(0, 32);
+  } catch {}
+  if (!t || t.length < 2) t = firstU.replace(/^\[[^\]]*\]\s*/, "").slice(0, 28).trim() || "محادثة";
+  await doj(env, chatId, "/cv/title", { id, title: t });
+  return t;
 }
-async function startSide(env, chatId, st, name) {
-  st.threads = st.threads || [];
-  if (st.threads.length >= 8) { await sendMsg(env, chatId, "عندك 8 محادثات جانبية، امسح واحدة الأول من /chats."); return; }
-  const id = "t" + Date.now().toString(36).slice(-5);
-  const nm = (name || "").trim().slice(0, 24) || TNAMES.find((n) => !st.threads.some((t) => t.name === n)) || "محادثة";
-  stash(st);
-  st.threads.push({ id, name: nm, h: [] });
-  loadThread(st, id);
+async function showHistory(env, chatId, st) {
+  let idx = (await doj(env, chatId, "/cv/index")) || [];
+  idx = idx.filter((e) => e.n > 0).sort((a, b) => b.upd - a.upd).slice(0, 12);
+  if (!idx.length) { await sendMsg(env, chatId, "السجل فاضي لسه. محادثاتك بتتحفظ هنا تلقائياً وتقدر ترجعلها أي وقت.", { inline_keyboard: [[{ text: "➕ محادثة جديدة", callback_data: "m:newc" }]] }); return; }
+  for (const e of idx.filter((x) => !x.title).slice(0, 5)) {
+    const g = await doj(env, chatId, "/cv/get?id=" + e.id);
+    if (g && g.log && g.log.length) e.title = await autoTitle(env, chatId, e.id, g.log);
+  }
+  const rows = idx.map((e) => [
+    { text: (st.cur === e.id ? "✅ " : "") + (e.title || "محادثة") + " · " + dstr(e.upd), callback_data: "m:ho:" + e.id },
+    { text: "📄", callback_data: "m:hx:" + e.id },
+    { text: "🗑", callback_data: "m:hd:" + e.id },
+  ]);
+  rows.push([{ text: "➕ محادثة جديدة", callback_data: "m:newc" }, { text: "🧹 مسح الحالية", callback_data: "m:clear" }]);
+  await sendMsg(env, chatId, "🕘 السجل: اضغط على محادثة عشان ترجعلها وتكمل، 📄 لتصديرها كملف، 🗑 لحذفها نهائياً.", { inline_keyboard: rows });
+}
+async function newConversation(env, chatId, st, title) {
+  st.cur = newConvId(); st.history = []; st.summary = ""; st.section = null;
+  if (env.CHAT) await doj(env, chatId, "/cv/new", { id: st.cur });
+  if (title) await doj(env, chatId, "/cv/title", { id: st.cur, title: title.slice(0, 32) });
   await putState(env, chatId, st);
-  await sendMsg(env, chatId, `فتحت «${nm}» 🗂 كلامها منفصل تماماً عن باقي المحادثات.\nللتنقل: /chats`, { inline_keyboard: [[{ text: "🗂 كل المحادثات", callback_data: "m:chats" }]] });
+  CUR.set(String(chatId), st.cur);
 }
-async function endSide(env, chatId, st) { await switchTo(env, chatId, st, "main"); }
-async function switchTo(env, chatId, st, id) {
-  loadThread(st, id); await putState(env, chatId, st);
-  await sendMsg(env, chatId, `إنت دلوقتي في «${curName(st)}» ✅` + ((st.history || []).length ? "\nكملنا من حيث وقفنا." : "\nمحادثة فاضية، ابدأ."));
+async function openConv(env, chatId, st, id) {
+  const g = await doj(env, chatId, "/cv/get?id=" + id);
+  if (!g || !g.meta) { await sendMsg(env, chatId, "المحادثة دي مش موجودة."); return; }
+  st.cur = id; st.section = null; st.summary = "";
+  st.history = g.log.slice(-MAX_HISTORY).map((l) => ({ role: l.r === "u" ? "user" : "assistant", content: l.x }));
+  await putState(env, chatId, st);
+  CUR.set(String(chatId), id);
+  const last = g.log.slice(-2).map((l) => (l.r === "u" ? "إنت: " : "إرث: ") + l.x.slice(0, 220)).join("\n\n");
+  await sendLong(env, chatId, `📂 رجعت لمحادثة «${g.meta.title || "محادثة"}»، كمّل من هنا:\n\n${last}`);
 }
-async function showChats(env, chatId, st) {
-  const rows = [[{ text: (st.cur === "main" || !st.cur ? "✅ " : "") + "💬 الأساسية", callback_data: "m:sw:main" }]];
-  for (const t of st.threads || []) rows.push([{ text: (st.cur === t.id ? "✅ " : "") + "🗂 " + t.name, callback_data: "m:sw:" + t.id }, { text: "🗑", callback_data: "m:dl:" + t.id }]);
-  rows.push([{ text: "➕ محادثة جديدة", callback_data: "m:side" }, { text: "🧹 مسح الحالية", callback_data: "m:clear" }]);
-  await sendMsg(env, chatId, "محادثاتك (كل واحدة بسياقها المنفصل):", { inline_keyboard: rows });
+async function sendTextFile(env, chatId, name, text) {
+  if (env.__cap) { env.__cap.push({ method: "sendDocument", body: { caption: name + " (" + text.length + ")" } }); return true; }
+  const fd = new FormData();
+  fd.append("chat_id", String(chatId));
+  fd.append("document", new Blob(["\ufeff" + text], { type: "text/plain" }), name);
+  const r = await fetch(`${TG}${env.BOT_TOKEN}/sendDocument`, { method: "POST", body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (j.ok && j.result && CUR.has(String(chatId)) && env.CHAT) await chatStub(env, chatId).fetch("https://do/ids/add", { method: "POST", body: JSON.stringify({ id: CUR.get(String(chatId)), ids: [j.result.message_id] }) }).catch(() => {});
+  return !!j.ok;
+}
+async function exportConv(env, chatId, id) {
+  const g = await doj(env, chatId, "/cv/get?id=" + id);
+  if (!g || !g.meta || !g.log.length) { await sendMsg(env, chatId, "المحادثة دي فاضية أو اتحذفت."); return; }
+  const f = (t) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "short" }).format(new Date(t));
+  const txt = `${g.meta.title || "محادثة"}\nبدأت: ${f(g.meta.ts)}\n${"=".repeat(30)}\n\n` + g.log.map((l) => `[${f(l.t)}] ${l.r === "u" ? "إنت" : "إرث"}:\n${l.x}\n`).join("\n");
+  const nm = (g.meta.title || "chat").replace(/[^\w\u0600-\u06FF ]/g, "").trim().replace(/\s+/g, "_").slice(0, 30) || "chat";
+  await sendTextFile(env, chatId, `${nm}.txt`, txt);
+}
+async function clearConv(env, chatId, st, destroy, msgId) {
+  const cur = st.cur;
+  let ids = cur ? (await doj(env, chatId, "/ids/take?id=" + cur)) || [] : [];
+  if (msgId) ids.push(msgId);
+  ids = [...new Set(ids)].filter((x) => Number.isInteger(x));
+  let tried = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100); tried += batch.length;
+    await tg(env, "deleteMessages", { chat_id: chatId, message_ids: batch }).catch(() => {});
+  }
+  if (destroy && cur) await doj(env, chatId, "/cv/del?id=" + cur);
+  st.cur = null; st.history = []; st.summary = ""; st.section = null;
+  await putState(env, chatId, st);
+  CUR.delete(String(chatId));
+  await sendMsg(env, chatId, destroy ? "تمام ✅ مسحت الرسايل وحذفت المحادثة نهائياً. ابدأ من جديد." : `تمام ✅ مسحت رسايل المحادثة من الشات وحفظتها في السجل (/history) تقدر ترجعلها أي وقت.\nملحوظة: تليجرام مبيسمحش بمسح رسايل أقدم من 48 ساعة، وممكن تفضل ظاهرة.`);
 }
 function menuKb(env) {
   const B = (t, d) => ({ text: t, callback_data: "m:" + d });
@@ -1420,7 +1495,8 @@ function menuKb(env) {
     [B("📝 وورد", "docx"), B("🌐 موقع", "site")],
     [B("🎬 فيديو من صورك", "montage"), B("💻 كود", "code")],
     [B("✏️ تعديل صورة", "edit"), B("🎨 ستيكرات", "stickers")],
-    [B("🗂 محادثاتي", "chats"), B("🧹 مسح المحادثة", "clear")],
+    [B("🕘 السجل", "hist"), B("➕ محادثة جديدة", "newc")],
+    [B("🧹 مسح المحادثة", "clear")],
   ];
   if (env.TAVILY_API_KEY) rows.splice(1, 0, [B("🔍 بحث في النت", "search")]);
   return { inline_keyboard: rows };
@@ -1439,21 +1515,24 @@ async function handleCallback(env, cb) {
     return;
   }
   const st = await getState(env, chatId);
+  if (st.cur) CUR.set(String(chatId), st.cur);
   const action = data.slice(2);
   await tg(env, "answerCallbackQuery", { callback_query_id: cbId }).catch(() => {});
-  if (action === "clear") { await sendMsg(env, chatId, "أمسح المحادثة الحالية؟ هنسى الكلام اللي فات بس، لكن المعلومات اللي حفظتها عنك والتذكيرات والمصاريف هتفضل.", { inline_keyboard: [[{ text: "✅ امسح", callback_data: "m:clearyes" }, { text: "إلغاء", callback_data: "m:clearno" }]] }); return; }
-  if (action === "clearyes") { st.history = []; st.summary = ""; st.section = null; await putState(env, chatId, st); await sendMsg(env, chatId, "تمام ✅ مسحت المحادثة. ابدأ من جديد."); return; }
+  const msgId = cb.message?.message_id;
+  if (action === "clear") { await sendMsg(env, chatId, "أمسح المحادثة دي من الشات؟ هتتحفظ في السجل ومش هتضيع، أو تقدر تحذفها نهائياً.", { inline_keyboard: [[{ text: "🧹 امسح من الشات واحفظها", callback_data: "m:clearyes" }], [{ text: "🗑 احذفها نهائياً", callback_data: "m:cleardel" }, { text: "إلغاء", callback_data: "m:clearno" }]] }); return; }
+  if (action === "clearyes") { await clearConv(env, chatId, st, false, msgId); return; }
+  if (action === "cleardel") { await clearConv(env, chatId, st, true, msgId); return; }
   if (action === "clearno") { await sendMsg(env, chatId, "تمام، سيبتها زي ما هي."); return; }
-  if (action === "side") { await startSide(env, chatId, st); return; }
-  if (action === "main") { await endSide(env, chatId, st); return; }
-  if (action === "chats") { await showChats(env, chatId, st); return; }
-  if (action.startsWith("sw:")) { await switchTo(env, chatId, st, action.slice(3)); return; }
-  if (action.startsWith("dl:")) {
-    const id = action.slice(3); const t = (st.threads || []).find((x) => x.id === id);
-    if (!t) { await showChats(env, chatId, st); return; }
-    if (st.cur === id) loadThread(st, "main");
-    st.threads = st.threads.filter((x) => x.id !== id); await putState(env, chatId, st);
-    await sendMsg(env, chatId, `مسحت «${t.name}» ✅`); await showChats(env, chatId, st); return;
+  if (action === "newc" || action === "side") { await newConversation(env, chatId, st); await sendMsg(env, chatId, "فتحت محادثة جديدة ✨ القديمة محفوظة في /history"); return; }
+  if (action === "chats" || action === "hist") { await showHistory(env, chatId, st); return; }
+  if (action.startsWith("ho:")) { await openConv(env, chatId, st, action.slice(3)); return; }
+  if (action.startsWith("hx:")) { await exportConv(env, chatId, action.slice(3)); return; }
+  if (action.startsWith("hd:")) { await sendMsg(env, chatId, "أحذف المحادثة دي نهائياً من السجل؟ مش هتقدر ترجعها.", { inline_keyboard: [[{ text: "🗑 احذف", callback_data: "m:hdy:" + action.slice(3) }, { text: "إلغاء", callback_data: "m:clearno" }]] }); return; }
+  if (action.startsWith("hdy:")) {
+    const id = action.slice(4);
+    await doj(env, chatId, "/cv/del?id=" + id);
+    if (st.cur === id) { st.cur = null; st.history = []; await putState(env, chatId, st); CUR.delete(String(chatId)); }
+    await sendMsg(env, chatId, "اتحذفت ✅"); await showHistory(env, chatId, st); return;
   }
   if (action === "menu") {
     st.section = null; await putState(env, chatId, st);
@@ -1646,7 +1725,7 @@ async function handleLinkExplain(env, chatId, st, text) {
     { role: "system", content: "انت إرث. المستخدم بعتلك لينك وده محتوى الصفحة. جاوبه بالعامية المصرية باختصار ووضوح، اللي في الصفحة بس، وبدون اختراع. لو الصفحة فيها أرقام أو مواعيد أو شروط مهمة اذكرها. لو الصفحة مش فيها اللي بيسأل عنه قول كده." },
     { role: "user", content: `طلبه: ${ask}\n\nمحتوى الصفحة:\n${page}` },
   ], { maxTokens: 900 });
-  st.history.push({ role: "user", content: text.slice(0, 300) }, { role: "assistant", content: reply });
+  pushH(st, { role: "user", content: text.slice(0, 300) }, { role: "assistant", content: reply });
   await putState(env, chatId, st);
   await sendLong(env, chatId, reply);
 }
@@ -1655,7 +1734,7 @@ function detectIntent(t) {
   const x = t.trim();
   if (/```/.test(x) || (/^(اكتب|اكتبلي|اكتبلى|اعملي|اعمللي|عايز|عاوز|ابني|برمجلي|شغللي|شغل)\s/.test(x) && /(كود|سكربت|سكريبت|برنامج|script|program)/i.test(x) && x.length < 600)) return { kind: "code" };
   if (/^(مسح المحادثة|امسح المحادثة|امسح الشات|ابدأ من جديد|نبدأ من جديد)$/.test(x)) return { kind: "menu", arg: "clear" };
-  if (/^(محادثة جانبية|افتح محادثة جانبية|شات جانبي|محادثة جديدة|محادثاتي|المحادثات)$/.test(x)) return { kind: "menu", arg: /محادثاتي|المحادثات/.test(x) ? "chats" : "side" };
+  if (/^(محادثة جانبية|افتح محادثة جانبية|شات جانبي|محادثة جديدة|محادثاتي|المحادثات|السجل|سجل المحادثات)$/.test(x)) return { kind: "menu", arg: /محادثاتي|المحادثات|السجل/.test(x) ? "chats" : "newc" };
   if (/^(الرجوع للأساسية|ارجع للمحادثة الأساسية|ارجع للاساسية)$/.test(x)) return { kind: "menu", arg: "main" };
   if (x.length < 90 && /(موديل|نموذج|مين (اللي )?(عملك|صنعك|صممك|برمجك|مطورك)|عملتك|شغال بإيه|شغال ازاي|بتشتغل بإيه|انت (gpt|chatgpt|gemini|llama|claude|deepseek|qwen)|openai|nvidia|انفيديا|جوجل|بتستخدم (ai|ذكاء|api)|حدود الاستخدام|كوتا)/i.test(x) && /(انت|إنت|بتاع|عملك|صنعك|شغال|موديل|نموذج|بتستخدم|مطورك|برمجك)/.test(x)) return { kind: "canned", arg: "أنا إرث، مساعدك الشخصي 🙂 اتعملت عشان أساعدك في شغلك وحياتك اليومية. جرب تقولي تحتاج إيه." };
   if (/(سعر|اسعار|أسعار|بكام|كام).{0,25}(الدهب|الذهب|عيار|جنيه دهب|البنزين|السولار|بنزين|سولار)/.test(x) && x.length < 100) return { kind: "canned", arg: "مبقدرش أجيبلك سعر الدهب أو البنزين بشكل لحظي موثوق، وماحبش أديك رقم غلط. الأدق تشوفه من موقع الصاغة/شعبة الذهب أو من أسعار المنتجات البترولية الرسمية. تحب أساعدك في حاجة تانية؟" };
@@ -1689,6 +1768,8 @@ async function handleMessage(env, msg) {
     if (!allowed.includes(String(chatId))) return;
   }
   const st = await getState(env, chatId);
+  await ensureConv(env, chatId, st);
+  if (msg.message_id && env.CHAT && !env.__cap) await chatStub(env, chatId).fetch("https://do/ids/add", { method: "POST", body: JSON.stringify({ id: st.cur, ids: [msg.message_id] }) }).catch(() => {});
   const text = (msg.text || "").trim();
 
   if ((msg.forward_date || msg.forward_origin) && text && !text.startsWith("/") && text.length > 5) { await handleReplyDraft(env, chatId, st, text); return; }
@@ -1721,10 +1802,11 @@ async function handleMessage(env, msg) {
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
       case "/search": await handleSearch(env, chatId, st, argument, false); return;
       case "/clearchat": case "/مسح": await handleCallback(env, { id: "x", data: "m:clear", message: { chat: { id: chatId } }, from: { id: chatId } }); return;
-      case "/side": case "/جانبية": await startSide(env, chatId, st, argument); return;
-      case "/chats": case "/محادثاتي": await showChats(env, chatId, st); return;
-      case "/rename": { const t = (st.threads || []).find((x) => x.id === st.cur); if (!t || !argument) { await sendMsg(env, chatId, t ? "اكتب الاسم: /rename اسم جديد" : "الأساسية مبتتسماش. افتح محادثة جانبية الأول: /side اسم"); return; } t.name = argument.slice(0, 24); await putState(env, chatId, st); await sendMsg(env, chatId, `اتسمت «${t.name}» ✅`); return; }
-      case "/main": case "/اساسية": await endSide(env, chatId, st); return;
+      case "/history": case "/chats": case "/سجل": case "/المحادثات": await showHistory(env, chatId, st); return;
+      case "/side": case "/جانبية": await newConversation(env, chatId, st, argument); await sendMsg(env, chatId, "فتحت محادثة جديدة ✨ القديمة محفوظة في /history"); return;
+      case "/rename": { if (!argument || !st.cur) { await sendMsg(env, chatId, "اكتب الاسم: /rename اسم المحادثة"); return; } await doj(env, chatId, "/cv/title", { id: st.cur, title: argument.slice(0, 32) }); await sendMsg(env, chatId, `اتسمت «${argument.slice(0, 32)}» ✅`); return; }
+      case "/export": case "/تصدير": { if (!st.cur) { await sendMsg(env, chatId, "مفيش محادثة حالية."); return; } await exportConv(env, chatId, st.cur); return; }
+      case "/main": case "/اساسية": await showHistory(env, chatId, st); return;
       case "/expenses": case "/مصاريفي": await showExpenses(env, chatId, st); return;
       case "/clearexpenses": { st.exp = []; await putState(env, chatId, st); await sendMsg(env, chatId, "مسحت كل المصاريف."); return; }
       case "/memory": case "/ذاكرتي": {
@@ -1791,8 +1873,8 @@ async function handleMessage(env, msg) {
         return;
       }
       case "/new": case "/newchat": case "/reset":
-        st.history = []; st.summary = ""; await putState(env, chatId, st);
-        await sendMsg(env, chatId, "بدأنا محادثة جديدة من الصفر. اتفضل 👌"); return;
+        await newConversation(env, chatId, st);
+        await sendMsg(env, chatId, "بدأنا محادثة جديدة من الصفر ✨ القديمة محفوظة في /history"); return;
       case "/done": {
         const shots = st.montage || [];
         if (shots.length >= 2) {
@@ -2089,6 +2171,7 @@ export default {
     if (url.pathname === "/setup/profile" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       return Response.json(await setupProfile(env));
     }
+    if (url.pathname === "/do/cv" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) return Response.json(await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/cv/index").then((r) => r.json()));
     if (url.pathname === "/do/brief" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/brief/get").then((r) => r.json());
       return Response.json({ brief: b, next_cairo: b ? new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date(b.next)) : null, now_cairo: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date()) });
@@ -2096,15 +2179,17 @@ export default {
     if (url.pathname === "/qa/real" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await request.json().catch(() => ({}));
       const cid = b.chat_id;
+      const pre = await getState(env, cid); await ensureConv(env, cid, pre);
       const snap = await getState(env, cid);
       const snapJ = JSON.stringify(snap);
       const rec = [];
-      if (b.del) { for (const id of b.del) await tg(env, "deleteMessage", { chat_id: cid, message_id: id }); return Response.json({ deleted: b.del }); }
-      const renv = new Proxy(env, { get(t, p) { return p === "__rec" ? rec : t[p]; } });
+      if (b.del) { const rs = []; for (const id of b.del) { const r = await fetch(`${TG}${env.BOT_TOKEN}/deleteMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, message_id: id }) }).then((x) => x.json()); rs.push(id + ":" + (r.ok ? "deleted" : r.description)); } return Response.json({ deleted: rs }); }
+      const renv = new Proxy(env, { get(t, p) { return p === "__rec" ? rec : p === "__qa" ? true : t[p]; } });
       const out = [];
       try {
         if (b.collect) { const l = await chatStub(env, cid).fetch("https://do/sent/pop").then((x) => x.json()); rec.push(...l); }
         for (const t of b.texts || []) { await handleMessage(renv, { chat: { id: cid }, text: t, ...(b.extra || {}) }); out.push(t.slice(0, 30)); }
+        for (const c of b.callbacks || []) { await handleCallback(renv, { id: "x", data: c, message: { chat: { id: cid }, message_id: rec[rec.length - 1] }, from: { id: cid } }); out.push(c); }
       } catch (e) { out.push("ERR " + e.message); }
       if (!b.keepmsgs) for (const id of rec) if (typeof id === "number") await tg(env, "deleteMessage", { chat_id: cid, message_id: id });
       if (!b.keep) await putState(env, cid, JSON.parse(snapJ));
@@ -2118,7 +2203,7 @@ export default {
       const msg = { chat: { id: b.chat_id }, text: b.text, ...(b.extra || {}) };
       try { if (b.callback) await handleCallback(denv, { id: "x", data: b.callback, message: { chat: { id: b.chat_id } }, from: { id: b.chat_id } }); else await handleMessage(denv, msg); }
       catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
-      if (b.cleanup) { await env.BOT_STATE.delete("chat:" + b.chat_id); if (env.CHAT) await chatStub(env, b.chat_id).fetch("https://do/del"); }
+      if (b.cleanup && String(b.chat_id).startsWith("99000")) { await env.BOT_STATE.delete("chat:" + b.chat_id); if (env.CHAT) await chatStub(env, b.chat_id).fetch("https://do/del"); }
       return Response.json(cap.filter((c) => c.method !== "sendChatAction" && c.method !== "answerCallbackQuery").map((c) => ({ m: c.method, text: c.body.text || c.body.caption || c.body.photo, kb: c.body.reply_markup ? c.body.reply_markup.inline_keyboard.map((r) => r.map((x) => x.text).join(" | ")) : undefined })));
     }
     if (url.pathname === "/dry/voice" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
