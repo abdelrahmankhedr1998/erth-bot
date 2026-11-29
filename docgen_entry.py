@@ -229,6 +229,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
                    "_orig = _mt.Text.set_text\n"
                    "def _st(self, s):\n    _orig(self, _shape(s) if isinstance(s, str) else s)\n"
                    "_mt.Text.set_text = _st\n"
+                   "import sys as _s2\n_s2.stderr.write('DIAG mpl=' + matplotlib.__version__ + ' hook=' + str(_mt.Text.set_text is _st) + ' shaped=' + str([hex(ord(c)) for c in _shape('\u0644\u0627\u0628')]) + '\\n')\n"
                    "def ar(t):\n    return str(t)\n"
                    % (path, out_dir))
             fh.write(pre + code + "\n")
