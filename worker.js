@@ -1559,7 +1559,7 @@ function menuKb(env) {
 }
 
 function againKb(section) {
-  return { inline_keyboard: [[{ text: "حاجة تانية", callback_data: `m:${section}` }, { text: "القائمة", callback_data: "m:menu" }]] };
+  return { inline_keyboard: [[{ text: "حاجة تانية", callback_data: `m:${section}` }, { text: "🏠 القائمة", callback_data: "m:menu" }]] };
 }
 
 async function handleCallback(env, cb) {
@@ -2098,13 +2098,14 @@ async function setupProfile(env) {
   for (const lc of [undefined, "ar"]) {
     out["name" + (lc || "")] = (await tg(env, "setMyName", { name: "إرث | ERTH", ...(lc ? { language_code: lc } : {}) })).ok;
     const l = lc ? { language_code: lc } : {};
-    out["cmds" + (lc || "")] = (await tg(env, "setMyCommands", { commands: pub, ...l })).ok;
+    out["cmds" + (lc || "")] = (await tg(env, "deleteMyCommands", { ...l })).ok;
     out["desc" + (lc || "")] = (await tg(env, "setMyDescription", { description: desc, ...l })).ok;
     out["short" + (lc || "")] = (await tg(env, "setMyShortDescription", { short_description: short, ...l })).ok;
   }
   const own = pub.concat([["admin", "لوحة المالك"], ["status", "حالة المزودين"], ["probe", "تجربة حية"], ["keys", "المفاتيح"], ["usage", "الاستهلاك"]].map(([command, description]) => ({ command, description })));
-  out.owner = (await tg(env, "setMyCommands", { commands: own, scope: { type: "chat", chat_id: Number(env.OWNER_CHAT_ID || OWNER_DEFAULT) } })).ok;
-  out.menu = (await tg(env, "setChatMenuButton", { menu_button: { type: "commands" } })).ok;
+  // No native command menu: the "القائمة" button next to the input opened the keyboard. The inline menu (/menu and the 🏠 button) replaces it.
+  out.owner = (await tg(env, "deleteMyCommands", { scope: { type: "chat", chat_id: Number(env.OWNER_CHAT_ID || OWNER_DEFAULT) } })).ok;
+  out.menu = (await tg(env, "setChatMenuButton", { menu_button: { type: "default" } })).ok;
   return out;
 }
 
