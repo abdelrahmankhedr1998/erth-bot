@@ -71,6 +71,7 @@ const HELP_TEXT =
   "أوامر سريعة:\n" +
   "/imagine وصف الصورة\n" +
   "/edit  تعديل صورة (ابعتها ومعاها المطلوب)\n" +
+  "فكرني بعد ساعة أعمل كذا  (تذكيرات، وبشوفها بـ /reminders)\n" +
   "/search موضوع البحث\n" +
   "/pdf  /excel  /word  موضوع الملف\n" +
   "/site وصف الموقع\n" +
@@ -184,11 +185,31 @@ async function putState(env, chatId, st) {
 
 // Durable Object: one per chat. Strongly consistent state + a fair FIFO turn lock.
 export class ChatDO {
-  constructor(state) { this.s = state; this.tail = Promise.resolve(); this.rel = {}; }
+  constructor(state, env) { this.s = state; this.env = env; this.tail = Promise.resolve(); this.rel = {}; }
+  async alarm() {
+    const list = (await this.s.storage.get("rem")) || [];
+    const now = Date.now();
+    const due = list.filter((r) => r.at <= now + 5000), rest = list.filter((r) => r.at > now + 5000);
+    for (const r of due) {
+      try { await fetch(`${TG}${this.env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: r.chat, text: "⏰ تذكير: " + r.text }) }); } catch (e) { rest.push({ ...r, at: now + 60000 }); }
+    }
+    await this.s.storage.put("rem", rest);
+    if (rest.length) await this.s.storage.setAlarm(Math.min(...rest.map((r) => r.at)));
+  }
   async fetch(req) {
     const p = new URL(req.url).pathname;
     if (p === "/get") return Response.json((await this.s.storage.get("st")) || null);
     if (p === "/put") { await this.s.storage.put("st", await req.json()); return new Response("ok"); }
+    if (p === "/remind/add") {
+      const r = await req.json();
+      const list = (await this.s.storage.get("rem")) || [];
+      if (list.length >= 20) return Response.json({ error: "full" });
+      list.push(r); await this.s.storage.put("rem", list);
+      await this.s.storage.setAlarm(Math.min(...list.map((x) => x.at)));
+      return Response.json({ ok: true });
+    }
+    if (p === "/remind/list") return Response.json((await this.s.storage.get("rem")) || []);
+    if (p === "/remind/clear") { await this.s.storage.put("rem", []); await this.s.storage.deleteAlarm(); return new Response("ok"); }
     if (p === "/del") { await this.s.storage.deleteAll(); return new Response("ok"); }
     if (p === "/acquire") {
       const token = crypto.randomUUID();
@@ -1193,6 +1214,28 @@ async function handleCallback(env, cb) {
 // ----------------------------------------------------------------- routing
 
 // returns reply text to send, or null when a handler already answered
+function cairoNow() {
+  return new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", dateStyle: "full", timeStyle: "short" }).format(new Date());
+}
+
+async function handleReminder(env, chatId, text) {
+  let j;
+  try {
+    const out = await complete(env, [{ role: "user", content: `الوقت دلوقتي في القاهرة: ${cairoNow()}.\nالمستخدم طلب تذكير: "${text}"\nرجّع JSON بس من غير أي كلام تاني: {"minutes_from_now": رقم صحيح (كام دقيقة من دلوقتي لحد وقت التذكير)، "text": "نص التذكير باختصار بالعامية"}. لو الوقت مش واضح خلي minutes_from_now = 0.` }], { maxTokens: 300 });
+    j = JSON.parse(out.match(/\{[\s\S]*\}/)[0]);
+  } catch { j = null; }
+  const m = j && Math.round(Number(j.minutes_from_now));
+  if (!j || !m || m < 1 || m > 60 * 24 * 60 || !j.text) {
+    await sendMsg(env, chatId, "قولي إمتى بالظبط؟ مثلاً: «فكرني بعد ساعة أكلم أحمد» أو «فكرني بكرة 9 الصبح أدفع الفاتورة».");
+    return;
+  }
+  const at = Date.now() + m * 60000;
+  const r = await chatStub(env, chatId).fetch("https://do/remind/add", { method: "POST", body: JSON.stringify({ at, chat: chatId, text: String(j.text).slice(0, 300) }) }).then((x) => x.json()).catch(() => ({ error: "x" }));
+  if (r.error) { await sendMsg(env, chatId, r.error === "full" ? "عندك 20 تذكير شغالين، استنى لما بعضهم يخلص." : ERROR_TEXT); return; }
+  const when = new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", weekday: "long", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+  await sendMsg(env, chatId, `تمام ✅ هفكرك ${when}: ${j.text}`);
+}
+
 async function llmToken(env, exp) {
   const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("llmcode:" + exp));
@@ -1230,7 +1273,8 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
-      if (it.kind === "site") await handleSite(env, chatId, st, text, false);
+      if (it.kind === "remind") await handleReminder(env, chatId, text);
+      else if (it.kind === "site") await handleSite(env, chatId, st, text, false);
       else if (it.kind === "image") await handleImagine(env, chatId, st, it.arg, false);
       else await handleDocument(env, chatId, st, it.kind, text, false);
       await putState(env, chatId, st);
@@ -1242,6 +1286,7 @@ async function routePlainText(env, chatId, st, text, opts) {
 
 function detectIntent(t) {
   const x = t.trim();
+  if (/^(فكرني|فكّرني|ذكرني|ذكّرني|نبهني|نبّهني)\s/.test(x) && x.length < 300) return { kind: "remind" };
   if (x.length < 8 || x.length > 600) return null;
   const ask = "(?:اعمل|اعملي|اعملّي|اعملى|صمم|صممّي|صمملي|جهز|جهزلي|سوي|ابني|ابنيلي)";
   if (new RegExp("^(?:لو سمحت\\s+|ممكن\\s+)?" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:موقع|صفحة ويب|صفحه ويب|لاندينج)").test(x)) return { kind: "site" };
@@ -1288,6 +1333,13 @@ async function handleMessage(env, msg) {
         st.section = null; await putState(env, chatId, st);
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
       case "/search": await handleSearch(env, chatId, st, argument, false); return;
+      case "/reminders": case "/تذكيراتي": {
+        const l = await chatStub(env, chatId).fetch("https://do/remind/list").then((x) => x.json()).catch(() => []);
+        const f = (t) => new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", weekday: "long", hour: "numeric", minute: "2-digit" }).format(new Date(t));
+        await sendMsg(env, chatId, l.length ? "تذكيراتك:\n" + l.sort((a, b) => a.at - b.at).map((r) => `• ${f(r.at)}: ${r.text}`).join("\n") + "\n\nلإلغاء الكل: /clearreminders" : "مفيش تذكيرات شغالة. قولي «فكرني بعد ساعة ...» وأنا أفكرك.");
+        return;
+      }
+      case "/clearreminders": await chatStub(env, chatId).fetch("https://do/remind/clear"); await sendMsg(env, chatId, "مسحت كل التذكيرات ✅"); return;
       case "/edit": case "/تعديل": st.section = "edit"; st.editPhoto = null; await putState(env, chatId, st); await sendMsg(env, chatId, SECTION_PROMPTS.edit); return;
       case "/imagine": case "/صورة": await handleImagine(env, chatId, st, argument, false); return;
       case "/pdf": await handleDocument(env, chatId, st, "pdf", argument, false); return;
