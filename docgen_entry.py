@@ -115,8 +115,8 @@ def run_code(chat_id: int, payload: dict, dry: bool) -> None:
 DASH_SYS_EXTRA = (
     " DASHBOARD MODE: build ONE polished dashboard image named dashboard.png in OUT (figure about 16x10 inches, dpi 130, light clean style, "
     "title at the top, a row of 3-4 KPI numbers (totals, averages, top item) as big text boxes, then 3-4 meaningful charts (bar, line over time, pie/donut or top-N). "
-    "Choose the charts from the real columns, never invent data. Every Arabic string drawn on the figure (titles, labels, tick labels, legends) MUST be wrapped with the "
-    "predefined function ar(text) (it shapes and reverses Arabic correctly; the Cairo font is already set). Format numbers with thousands separators. "
+    "Use fig.add_gridspec with a thin top row (height ratio 0.35) holding KPI boxes as axes with axis off and ax.text centered, so KPI boxes never overlap charts; use pandas freq 'ME' not 'M'. Choose the charts from the real columns, never invent data. Every Arabic string drawn on the figure (titles, labels, tick labels, legends) MUST be wrapped with the "
+    "predefined function ar(text) (it shapes and reverses Arabic correctly; the font is already set). Format numbers with thousands separators. "
     "Also save the cleaned table as data.xlsx. Print only a 5-line Arabic summary of the key insights with real numbers."
 )
 
@@ -217,9 +217,9 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
         script = os.path.join(work, "run.py")
         with open(script, "w", encoding="utf-8") as fh:
             pre = ("INPUT = %r\nOUT = %r\nimport matplotlib\nmatplotlib.use('Agg')\n"
-                   "import matplotlib.font_manager as _fm\n_fm.fontManager.addfont(%r)\nmatplotlib.rcParams['font.family'] = 'Cairo'\n"
+                   "import matplotlib.font_manager as _fm\nmatplotlib.rcParams['font.family'] = 'DejaVu Sans'\n"
                    "def ar(t):\n    try:\n        import arabic_reshaper\n        from bidi.algorithm import get_display\n        return get_display(arabic_reshaper.reshape(str(t)))\n    except Exception:\n        return str(t)\n"
-                   % (path, out_dir, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Cairo-Regular.ttf")))
+                   % (path, out_dir))
             fh.write(pre + code + "\n")
         try:
             p = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=120, cwd=work)

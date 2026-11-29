@@ -2252,6 +2252,16 @@ export default {
       const b = await request.json(); const st = await getState(env, b.chat_id);
       await handleAnalyze({ ...env, __qa: true }, b.chat_id, st, { file_id: b.file_id, name: b.name }, b.request); return Response.json({ ok: true });
     }
+    if (url.pathname === "/qa/fetch" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const cid = url.searchParams.get("chat_id"), mid = Number(url.searchParams.get("mid"));
+      const f = await fetch(`${TG}${env.BOT_TOKEN}/forwardMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, from_chat_id: cid, message_id: mid, disable_notification: true }) }).then((r) => r.json());
+      const m = f.result; if (!m) return Response.json(f, { status: 404 });
+      await fetch(`${TG}${env.BOT_TOKEN}/deleteMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, message_id: m.message_id }) });
+      const fid = (m.document && m.document.file_id) || (m.photo && m.photo[m.photo.length - 1].file_id);
+      if (!fid) return Response.json({ text: m.text || null }, { status: 200 });
+      const bytes = await tgFileBytes(env, fid);
+      return new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } });
+    }
     if (url.pathname === "/do/cv" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) return Response.json(await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/cv/index").then((r) => r.json()));
     if (url.pathname === "/do/brief" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/brief/get").then((r) => r.json());
