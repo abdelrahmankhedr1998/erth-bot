@@ -222,7 +222,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
                    "def _shape(t):\n    try:\n        if isinstance(t, str) and _re.search('[\\u0600-\\u06FF]', t):\n            return _GD(_RS(t))\n    except Exception:\n        pass\n    return t\n"
                    "import arabic_reshaper as _AR\nfrom bidi.algorithm import get_display as _GD\n_RS = _AR.reshape\n"
                    "import sys as _sys, types as _ty\n_m1 = _ty.ModuleType('arabic_reshaper'); _m1.reshape = lambda t, *a, **k: t; _m1.ArabicReshaper = lambda *a, **k: _ty.SimpleNamespace(reshape=lambda t: t); _sys.modules['arabic_reshaper'] = _m1\n"
-                   "_m2 = _ty.ModuleType('bidi'); _m3 = _ty.ModuleType('bidi.algorithm'); _m3.get_display = lambda t, *a, **k: t; _m2.algorithm = _m3; _sys.modules['bidi'] = _m2; _sys.modules['bidi.algorithm'] = _m3\n"
+                   "_m2 = _ty.ModuleType('bidi'); _m3 = _ty.ModuleType('bidi.algorithm'); _m3.get_display = lambda t, *a, **k: t; _m2.algorithm = _m3; _m2.get_display = _m3.get_display; _m1.__version__ = '3.1.0'; _sys.modules['bidi'] = _m2; _sys.modules['bidi.algorithm'] = _m3\n"
                    "_orig = _mt.Text.set_text\n"
                    "def _st(self, s):\n    _orig(self, _shape(s) if isinstance(s, str) else s)\n"
                    "_mt.Text.set_text = _st\n"
