@@ -155,7 +155,7 @@ async function cfChat(env, messages, model, maxTokens) {
     method: "POST",
     headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" },
     body: JSON.stringify({ messages, max_tokens: maxTokens || MAX_REPLY_TOKENS }),
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(15000),
   });
   if (!r.ok) throw httpErr("cf ai", r, await r.text().catch(() => ""));
   const j = await r.json();
@@ -168,7 +168,7 @@ async function pollChat(messages) {
   try {
     const r = await fetch("https://text.pollinations.ai/openai", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "openai", messages }), signal: AbortSignal.timeout(25000),
+      body: JSON.stringify({ model: "openai", messages }), signal: AbortSignal.timeout(15000),
     });
     if (r.ok) {
       const j = await r.json();
@@ -244,7 +244,7 @@ async function oaiChat(url, key, model, messages, maxTokens, extraBody) {
     method: "POST",
     headers: key === "none" ? { "Content-Type": "application/json" } : { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ model, messages, max_tokens: maxTokens || MAX_REPLY_TOKENS, ...(extraBody || {}) }),
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(15000),
   });
   if (!r.ok) throw httpErr(model, r, await r.text().catch(() => ""));
   const j = await r.json();
@@ -257,7 +257,6 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // Hidden provider pool, best first. Slots without a key are skipped.
 const POOL = [
   { id: "g25", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-2.5-flash", maxTokens: mt }) },
-  { id: "g35", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-3.5-flash", maxTokens: mt }) },
   { id: "g3", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-3-flash-preview", maxTokens: mt }) },
   { id: "groq1", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "openai/gpt-oss-120b", m, (mt || MAX_REPLY_TOKENS) * 3, { reasoning_effort: "low" }) },
   { id: "groq2", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "qwen/qwen3.8-27b", m, (mt || MAX_REPLY_TOKENS) * 2) },
@@ -1195,7 +1194,7 @@ export default {
       const out = {};
       for (const p of poolFor(env)) {
         if (p.key && !env[p.key]) { out[p.id] = "no key"; continue; }
-        try { out[p.id] = "ok: " + (await p.run(env, msgs, 30)).slice(0, 40); } catch (e) { out[p.id] = "ERR " + e.message; }
+        const t0 = Date.now(); try { out[p.id] = "ok: " + (await p.run(env, msgs, 30)).slice(0, 40); } catch (e) { out[p.id] = "ERR " + e.message; } out[p.id] += " [" + (Date.now() - t0) + "ms]";
       }
       return Response.json(out);
     }
