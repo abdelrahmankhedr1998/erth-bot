@@ -33,6 +33,7 @@ from flask import Flask, jsonify, request
 
 import ai
 import links
+import websearch
 import docxgen
 import pdfgen
 import state
@@ -105,6 +106,7 @@ MENU_TEXT = "اختار قسم:"
 
 SECTION_PROMPTS = {
     "chat": "اتفضل، احكيلي أو اسألني أي حاجة",
+    "search": "اكتب اللي عايز تدور عليه",
     "image": "اكتب وصف الصورة اللي عايزها",
     "pdf": "اكتب موضوع ملف الـ PDF",
     "xlsx": "اكتب المطلوب في ملف الإكسل",
@@ -129,6 +131,8 @@ def menu_keyboard() -> dict:
     ]
     if links.google_ready():
         rows.insert(6, [{"text": "الروابط", "callback_data": "m:links"}])
+    if websearch.search_ready():
+        rows.insert(6, [{"text": "بحث في النت", "callback_data": "m:search"}])
     return {"inline_keyboard": rows}
 
 
@@ -169,6 +173,31 @@ def send_links(chat_id: int) -> None:
         "٣) ابعتهولي هنا",
         reply_markup=kb,
     )
+
+
+def handle_search(chat_id: int, query: str, from_menu: bool = False) -> None:
+    if not query:
+        api.send_message(chat_id, "اكتب اللي عايز تدور عليه، مثال:\n/search أسعار الذهب النهاردة")
+        return
+    typing(chat_id)
+    try:
+        results, grounding = websearch.gather(query)
+    except Exception:
+        log.warning("search failed for chat %s", chat_id)
+        api.send_message(chat_id, "البحث مش شغال دلوقتي، جرب بعد شوية.")
+        return
+    if not results:
+        api.send_message(chat_id, "مفيش نتايج للبحث ده. جرب صياغة تانية.")
+        return
+    prompt = websearch.ANSWER_PROMPT.replace("{query}", query).replace("{grounding}", grounding[:12000])
+    try:
+        answer = ai._complete([{"role": "user", "content": prompt}], chat_id)
+    except Exception:
+        answer = "لقيت ده:\n" + "\n".join(f"• {r.get('title','')}" for r in results[:3])
+    sources = "\n\nالمصادر:\n" + "\n".join(f"• {r.get('title','')[:60]}\n{r.get('url','')}" for r in results[:3])
+    send_long(chat_id, answer.strip() + sources)
+    if from_menu:
+        api.send_message(chat_id, AGAIN_TEXT, reply_markup=again_keyboard("search"))
 
 
 def handle_callback(cb: dict) -> None:
@@ -248,6 +277,21 @@ DOC_TRIGGERS = {
     ],
 }
 MACRO_RE = re.compile(r"ماكرو|vba|macro", re.I)
+
+SEARCH_TRIGGERS = [
+    "ابحثلي عن", "ابحث لي عن", "ابحث عن", "ابحثلي", "ابحث",
+    "دورلي على", "دور لي على", "دور على", "دوّر على", "دورلي", "دوّرلي",
+    "search for", "search",
+]
+
+
+def extract_search_request(text: str) -> str | None:
+    low = text.strip().lower()
+    for trig in SEARCH_TRIGGERS:
+        if low.startswith(trig.lower()):
+            rest = text.strip()[len(trig):].strip(" .،:")
+            return rest or None
+    return None
 
 
 def extract_doc_request(text: str) -> tuple[str, str] | None:
@@ -562,6 +606,15 @@ def handle_message(msg: dict) -> None:
             api.send_message(chat_id, WELCOME, reply_markup=menu_keyboard())
         elif command == "/menu":
             send_menu(chat_id)
+        elif command == "/search":
+            if not websearch.search_ready():
+                api.send_message(chat_id, SOON_TEXT)
+            elif argument:
+                handle_search(chat_id, argument)
+            else:
+                ai.set_section(chat_id, "search")
+                api.send_message(chat_id, SECTION_PROMPTS["search"])
+            return
         elif command == "/links":
             if links.google_ready():
                 send_links(chat_id)
@@ -692,6 +745,11 @@ def handle_message(msg: dict) -> None:
         if section == "stickers":
             api.send_message(chat_id, "ابعت الصور أو الفيديوهات 🩹 ولما تخلص ابعت /done")
             return
+        if section == "search":
+            ai.set_section(chat_id, None)
+            log.info("route=search chat_id=%s", chat_id)
+            handle_search(chat_id, text, from_menu=True)
+            return
         if section == "links":
             try:
                 email = links.exchange_code(chat_id, text)
@@ -701,6 +759,11 @@ def handle_message(msg: dict) -> None:
             ai.set_section(chat_id, None)
             api.send_message(chat_id, "اتربط ✅" + (f" ({email})" if email else ""))
             send_links(chat_id)
+            return
+        sq = extract_search_request(text)
+        if sq is not None:
+            log.info("route=search chat_id=%s", chat_id)
+            handle_search(chat_id, sq)
             return
         log.info("route=chat chat_id=%s", chat_id)
         handle_chat(chat_id, text)
