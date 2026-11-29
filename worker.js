@@ -239,11 +239,11 @@ function httpErr(name, r, body) {
   return e;
 }
 
-async function oaiChat(url, key, model, messages, maxTokens, extraHeaders) {
+async function oaiChat(url, key, model, messages, maxTokens, extraBody) {
   const r = await fetch(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(extraHeaders || {}) },
-    body: JSON.stringify({ model, messages, max_tokens: maxTokens || MAX_REPLY_TOKENS }),
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens || MAX_REPLY_TOKENS, ...(extraBody || {}) }),
     signal: AbortSignal.timeout(25000),
   });
   if (!r.ok) throw httpErr(model, r, await r.text().catch(() => ""));
@@ -253,16 +253,19 @@ async function oaiChat(url, key, model, messages, maxTokens, extraHeaders) {
   return String(text).replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // Hidden provider pool, best first. Slots without a key are skipped.
 const POOL = [
   { id: "g25", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-2.5-flash", maxTokens: mt }) },
   { id: "g3", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-3-flash-preview", maxTokens: mt }) },
-  { id: "groq", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat("https://api.groq.com/openai/v1/chat/completions", env.GROQ_API_KEY, "llama-3.3-70b-versatile", m, mt) },
+  { id: "groq1", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "openai/gpt-oss-120b", m, (mt || MAX_REPLY_TOKENS) * 3, { reasoning_effort: "low" }) },
+  { id: "groq2", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "qwen/qwen3.8-27b", m, (mt || MAX_REPLY_TOKENS) * 2) },
   { id: "mistral", key: "MISTRAL_API_KEY", run: (env, m, mt) => oaiChat("https://api.mistral.ai/v1/chat/completions", env.MISTRAL_API_KEY, "mistral-large-latest", m, mt) },
   { id: "or", key: "OPENROUTER_API_KEY", run: (env, m) => orChat(env, m, CHAT_MODELS) },
   { id: "gl", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-flash-lite-latest", maxTokens: mt }) },
   { id: "cf33", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", mt) },
   { id: "cfm", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/mistralai/mistral-small-3.1-24b-instruct", mt) },
+  { id: "groq3", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "allam-2-7b", m, mt) },
   { id: "cfs", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-4-scout-17b-16e-instruct", mt) },
 ];
 const COOL = {}; // id -> epoch ms until which the provider is skipped (per isolate)
