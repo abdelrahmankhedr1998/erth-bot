@@ -64,6 +64,7 @@ const SECTION_PROMPTS = {
   stickers: "ابعت الصور أو الفيديوهات، ولما تخلص ابعت /done",
   site: "اكتبلي الموقع عايزه يبقى عن إيه وأنا أعمله وأديك اللينك",
   montage: "ابعت الصور اللي عايزها في الفيديو — من 2 لـ 10 صور — ولما تخلص ابعت /done",
+  code: "اكتبلي عايز كود يعمل إيه وأنا أكتبه وأشغله وأبعتلك النتيجة",
 };
 const ANSWER_PROMPT =
   "أنت «إيرث». صاحبك سألك سؤال بحث وده اللي لقيته على النت. جاوبه بالعامية المصرية، " +
@@ -641,6 +642,45 @@ async function handleMontageMedia(env, chatId, st, fileId) {
     : `استلمت ${n} ✅ — ابعت كمان، أو /done وأنا أجهز الفيديو.`);
 }
 
+const CODE_SYS =
+  "أنت مبرمج شاطر. هتاخد طلب المستخدم وتكتب سكربت Python 3 واحد كامل جاهز للتشغيل، من غير أي شرح " +
+  "ومن غير علامات كود — الكود بس. استخدم المكتبة القياسية بس، واطبع النتيجة بشكل واضح ومنظم. " +
+  "لو الطلب محتاج بيانات من النت أو من ملفات مش موجودة، حط تعليق في أول سطر توضح كده واكتب الكود " +
+  "على أساس بيانات تجريبية معقولة.";
+
+function stripFences(raw) {
+  let s = String(raw || "").trim();
+  const m = s.match(/```(?:python|py)?\s*([\s\S]*?)```/i);
+  if (m) s = m[1].trim();
+  return s;
+}
+
+async function handleCode(env, chatId, st, request, fromMenu) {
+  if (!request) {
+    await sendMsg(env, chatId, "اكتبلي عايز كود يعمل إيه، مثال:\n/code سكربت يحسب الفايدة المركبة على 50000 بنسبة 18% لمدة 3 سنين");
+    return;
+  }
+  await sendMsg(env, chatId, "بكتب الكود… ⏳");
+  let code;
+  try {
+    code = stripFences(await geminiChat(env, [
+      { role: "system", content: CODE_SYS },
+      { role: "user", content: request },
+    ], { maxTokens: 1500, temperature: 0.4 }));
+  } catch (e) {
+    console.log("code gen: " + e.message);
+    await sendMsg(env, chatId, "معرفتش أكتب الكود دلوقتي، جرب تاني بعد شوية.");
+    return;
+  }
+  if (!code || code.length < 10) {
+    await sendMsg(env, chatId, "معرفتش أطلع كود سليم، جرب تصيغ الطلب بشكل أوضح.");
+    return;
+  }
+  const ok = await dispatchDocJob(env, chatId, "run", JSON.stringify({ code, request: request.slice(0, 200) }));
+  await sendMsg(env, chatId, ok ? "بشغله وأبعتلك النتيجة… ⏳" : ERROR_TEXT);
+  if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("code"));
+}
+
 // ----------------------------------------------------------------- menu
 
 function menuKb(env) {
@@ -652,8 +692,8 @@ function menuKb(env) {
     [{ text: "ملف وورد", callback_data: "m:docx" }],
     [{ text: "موقع على النت", callback_data: "m:site" }],
     [{ text: "فيديو من صورك", callback_data: "m:montage" }],
+    [{ text: "كود وأشغله", callback_data: "m:code" }],
     [{ text: "ستيكرات", callback_data: "m:stickers" }],
-    [{ text: "قريبًا: كودينج", callback_data: "m:soon" }],
   ];
   if (env.TAVILY_API_KEY) rows.splice(6, 0, [{ text: "بحث في النت", callback_data: "m:search" }]);
   return { inline_keyboard: rows };
@@ -688,7 +728,7 @@ async function handleCallback(env, cb) {
     await sendMsg(env, chatId, SECTION_PROMPTS.chat);
     return;
   }
-  const map = { search: "search", image: "image", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers", site: "site", montage: "montage" };
+  const map = { search: "search", image: "image", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers", site: "site", montage: "montage", code: "code" };
   if (map[action]) {
     st.section = map[action]; await putState(env, chatId, st);
     await sendMsg(env, chatId, SECTION_PROMPTS[map[action]]);
@@ -708,6 +748,7 @@ async function routePlainText(env, chatId, st, text) {
     case "pdf": case "xlsx": case "docx": await handleDocument(env, chatId, st, section, text, true); await putState(env, chatId, st); return null;
     case "site": await handleSite(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     case "montage": await sendMsg(env, chatId, "ابعت الصور نفسها مش كلام — من 2 لـ 10 صور — ولما تخلص /done"); return null;
+    case "code": await handleCode(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     default: break;
   }
   return await chatReply(env, chatId, st, text);
@@ -749,7 +790,8 @@ async function handleMessage(env, msg) {
       }
       case "/links": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/audio": await sendMsg(env, chatId, "ابعتلي فويس نوت عادي وهفهمك وأرد عليك بصوتي 🎤"); return;
-      case "/videos": case "/coding": await sendMsg(env, chatId, SOON_TEXT); return;
+      case "/videos": await sendMsg(env, chatId, SOON_TEXT); return;
+      case "/code": case "/run": case "/كود": await handleCode(env, chatId, st, argument, false); return;
       case "/mode": {
         const m = MODES[argument];
         if (m) {
