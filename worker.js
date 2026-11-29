@@ -707,6 +707,43 @@ async function handleCode(env, chatId, st, request, fromMenu) {
   if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("code"));
 }
 
+async function bridgeCall(env, chatId, op, a) {
+  const url = await env.BOT_STATE.get(`link:${chatId}`);
+  if (!url) return { err: "no_link" };
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ t: env.BRIDGE_TOKEN, op, a }), redirect: "follow" });
+    const j = await r.json();
+    if (j.error) return { err: "rejected" };
+    return { r: j.r };
+  } catch (e) { return { err: "unreachable" }; }
+}
+
+function fmtBridge(op, r) {
+  if (!Array.isArray(r)) return String(r).slice(0, 3500);
+  if (!r.length) return "مفيش نتايج.";
+  if (op === "drive") return r.map((f, i) => `${i + 1}. ${f.name}`).join("\n");
+  if (op === "mail") return r.map((m, i) => `${i + 1}. ${m.subject}\n   ${m.from}`).join("\n");
+  return JSON.stringify(r).slice(0, 3500);
+}
+
+async function handleBridge(env, chatId, op, arg) {
+  const a = op === "drive" ? { q: arg ? `fullText contains '${arg.replace(/'/g, "")}'` : "trashed=false", n: 8 } : { q: arg || "in:inbox", n: 5 };
+  const res = await bridgeCall(env, chatId, op, a);
+  if (res.err === "no_link") { await sendMsg(env, chatId, "لسه مربطتش جوجل. ابعت /link ومعاه اللينك."); return; }
+  if (res.err) { await sendMsg(env, chatId, "معرفتش أوصل لحسابك دلوقتي. جرب /link تاني باللينك الجديد."); return; }
+  await sendLong(env, chatId, fmtBridge(op, res.r));
+}
+
+async function handleLink(env, chatId, arg) {
+  const u = (arg || "").trim();
+  const ok = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u) || u === `${SITE_BASE}/fake-bridge`;
+  if (!ok) { await sendMsg(env, chatId, "ابعت /link ومعاه لينك الـ Web app اللي بينتهي بـ /exec"); return; }
+  await env.BOT_STATE.put(`link:${chatId}`, u);
+  const res = await bridgeCall(env, chatId, "drive", { n: 1 });
+  if (res.err) { await env.BOT_STATE.delete(`link:${chatId}`); await sendMsg(env, chatId, "اللينك ده مردش صح. اتأكد إنك عملت Deploy كـ Web app والوصول Anyone."); return; }
+  await sendMsg(env, chatId, "اتربط. جرب /drive أو /mail");
+}
+
 // ----------------------------------------------------------------- menu
 
 function menuKb(env) {
@@ -816,6 +853,9 @@ async function handleMessage(env, msg) {
       }
       case "/links": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/audio": await sendMsg(env, chatId, "ابعتلي فويس نوت عادي وهفهمك وأرد عليك بصوتي 🎤"); return;
+      case "/link": await handleLink(env, chatId, argument); return;
+      case "/drive": await handleBridge(env, chatId, "drive", argument); return;
+      case "/mail": await handleBridge(env, chatId, "mail", argument); return;
       case "/videos": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/share": {
         await sendMsg(env, chatId, "إيرث — مساعد شخصي بالعربي على تليجرام:\n" +
@@ -949,6 +989,13 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
+    if (url.pathname === "/fake-bridge" && request.method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      if (!env.BRIDGE_TOKEN || b.t !== env.BRIDGE_TOKEN) return Response.json({ error: "no" });
+      if (b.op === "drive") return Response.json({ r: [{ name: "تجربة.xlsx" }] });
+      if (b.op === "mail") return Response.json({ r: [{ subject: "test mail", from: "a@b.c" }] });
+      return Response.json({ r: "unknown" });
+    }
     if (url.pathname.startsWith("/s/")) {
       const slug = url.pathname.slice(3).replace(/[^a-z0-9]/gi, "");
       const html = slug ? await env.BOT_STATE.get(`site:${slug}`) : null;
@@ -967,6 +1014,19 @@ export default {
       try { out.cf = (await cfChat(env, msgs)).slice(0, 60); } catch (e) { out.cf = "ERR " + e.message; }
       try { out.poll = (await pollChat(msgs)).slice(0, 60); } catch (e) { out.poll = "ERR " + e.message; }
       return Response.json(out);
+    }
+    if (url.pathname === "/chat/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const st = { mode: "egyptian", summary: "", history: [
+        { role: "user", content: "انا عبدالرحمن" },
+        { role: "assistant", content: "اهلا يا عبدالرحمن، نورت" },
+        { role: "user", content: "اسمي ايه؟" },
+      ] };
+      try {
+        const reply = await complete(env, [{ role: "system", content: systemFor(st) }, ...st.history]);
+        return Response.json({ reply: reply.slice(0, 300) });
+      } catch (e) {
+        return Response.json({ error: String(e.message) }, { status: 500 });
+      }
     }
     if (url.pathname === "/site/run" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const t0 = Date.now();
