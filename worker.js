@@ -569,18 +569,26 @@ async function loadCfg(env) {
   return CFG;
 }
 
+const STRONG_ORDER = ["groq1", "nvidia", "g25", "g3", "mistral", "or2", "or", "cohere", "zai2", "zai", "groq2", "@extra", "g35l", "g31l", "gl", "cf33", "cfm", "nous", "cfs", "groq3"];
 async function complete(env, messages, opts = {}) {
   const msgs = withDate(messages);
-  let lastErr;
+  let lastErr, tries = 0;
   const cfg = await loadCfg(env);
-  for (const p of poolFor(env, cfg.extra)) {
+  let pool = poolFor(env, cfg.extra);
+  if (opts.task === "strong") {
+    const rank = (p) => { const i = STRONG_ORDER.indexOf(p.id.startsWith("x_") ? "@extra" : p.id); return i < 0 ? 99 : i; };
+    pool = pool.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  }
+  for (const p of pool) {
     if (cfg.dis.includes(p.id)) continue;
     if (p.key && !env[p.key]) continue;
     if (await coolUntil(env, p.id)) continue;
+    if (opts.validate && tries >= (opts.maxTries || 4)) break;
     try {
       const out = await p.run(env, msgs, opts.maxTokens);
-      if (out && out.length > 1) return out;
-      throw new Error(p.id + " empty");
+      if (!(out && out.length > 1)) throw new Error(p.id + " empty");
+      if (opts.validate) { tries++; const bad = opts.validate(out); if (bad) { lastErr = new Error("weak output: " + bad); console.log("pool " + p.id + " weak: " + bad); continue; } }
+      return out;
     } catch (e) {
       lastErr = e;
       console.log("pool " + p.id + ": " + e.message);
@@ -1382,22 +1390,40 @@ function parseJsonLoose(raw) {
   return JSON.parse(s.slice(a, b + 1));
 }
 
-async function generateSite(env, request) {
-  let data;
-  try {
-    data = parseJsonLoose(await complete(env, [
-      { role: "system", content: SITE_DATA_SYS },
-      { role: "user", content: request },
-    ], { maxTokens: 1600, temperature: 0.8 }));
-  } catch (e) {
-    console.log("site gemini: " + e.message);
-    data = parseJsonLoose(await complete(env, [
-      { role: "system", content: SITE_DATA_SYS + "\nمهم: ابعت JSON صالح بس." },
-      { role: "user", content: request },
-    ]));
+const SITE_SYS = "أنت مطور ويب محترف. اكتب صفحة ويب كاملة في ملف HTML واحد (CSS وJS جوه الملف، من غير مكتبات خارجية ولا صور خارجية) تنفّذ بالظبط اللي المستخدم طلبه وتشتغل فعلاً. اقرا الطلب حرفياً وبعناية: لو فيه كلمة غامضة اختار التفسير الأقرب لقصد المستخدم (مثلاً «عداد فونت ثانية» معناها عداد أرقام بخط كبير بيزيد كل ثانية، مش أداة لقياس حجم الخط). اللغة العربية RTL (dir=rtl و lang=ar)، خط system-ui، تصميم حديث أنيق ومتجاوب للموبايل أولاً، ألوان متناسقة وتباين عالي. لو الطلب أداة أو عداد أو لعبة أو حاسبة أو تايمر: الوظيفة هي محور الصفحة وتظهر كبيرة وواضحة من غير شرح زيادة، وتشتغل بجافاسكريبت حقيقي، وتبدأ لوحدها لو الطلب كده. لو الطلب موقع تعريفي أو متجر أو صفحة شخصية: محتوى حقيقي مقنع ومكتوب بعناية (عنوان رئيسي، أقسام واضحة، تفاصيل واقعية، زرار تواصل أو شراء شغال، فوتر)، مفيش lorem ولا كروت فاضية ولا placeholder. الصور: ممنوع <img> بروابط خارجية أو فاضية، استخدم إيموجي كبير أو تدرجات CSS أو SVG جوه الصفحة بدل الصور. لو الطلب عداد أو ساعة أو تايمر: الرقم يبقى ضخم جداً (font-size لا يقل عن clamp(5rem,26vw,14rem)) في نص الشاشة. كل id بتستخدمه في الجافاسكريبت لازم يكون موجود في الـ HTML. ارجع الكود بس من <!doctype html> لـ </html> من غير شرح ولا علامات ```.";
+const FUNC_RE = /(عداد|تايمر|مؤقت|ساعة|ساعه|حاسبة|حاسبه|لعبة|لعبه|تحويل|قائمة مهام|todo|quiz|اختبار|كويز|calculator|counter|timer|clock|game|stopwatch|ستوب)/i;
+function siteCheck(html, req) {
+  if (!/<html[\s>]/i.test(html) || !/<\/html>\s*$/i.test(html)) return "incomplete document";
+  const body = (html.match(/<body[^>]*>([\s\S]*?)<\/body>/i) || [, ""])[1].replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (body.length < 12) return "empty body";
+  if (/<img[^>]+src\s*=\s*["']\s*(https?:|\/\/|["'])/i.test(html) || /<img(?![^>]*\bsrc=)/i.test(html)) return "external or empty image";
+  if (/lorem ipsum|نص تجريبي|placeholder text|اكتب هنا النص/i.test(html)) return "placeholder text";
+  const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n");
+  if (FUNC_RE.test(req)) { if (scripts.length < 120 || !/(setInterval|setTimeout|addEventListener|onclick|requestAnimationFrame)/.test(scripts + html)) return "functional request without working script"; }
+  if (/(عداد|تايمر|مؤقت|ساعة|ساعه|counter|timer|clock|stopwatch|ستوب)/i.test(req)) {
+    let big = 0;
+    for (const m of html.matchAll(/font-size\s*:\s*([^;}"']+)/gi)) for (const n of m[1].matchAll(/([\d.]+)\s*(rem|em|px|vw|vmin|vh)/gi)) { const v = parseFloat(n[1]); const u = n[2].toLowerCase(); big = Math.max(big, u === "px" ? v / 16 : u === "vw" || u === "vmin" || u === "vh" ? v / 4 : v); }
+    if (big < 5) return "display number too small";
   }
-  if (!data || typeof data !== "object" || !data.title) throw new Error("bad site data");
-  return renderSiteTemplate(data);
+  const ids = new Set([...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
+  for (const m of scripts.matchAll(/getElementById\(\s*["']([^"']+)["']\s*\)/g)) if (!ids.has(m[1])) return "script uses missing id " + m[1];
+  let depth = { "(": 0, "{": 0, "[": 0 }; const pair = { ")": "(", "}": "{", "]": "[" };
+  const code = scripts.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/[^\n]*/g, "$1").replace(/`(?:\\.|[^`\\])*`/g, "``").replace(/"(?:\\.|[^"\\\n])*"/g, '""').replace(/'(?:\\.|[^'\\\n])*'/g, "''");
+  for (const ch of code) { if (depth[ch] !== undefined) depth[ch]++; else if (pair[ch]) { depth[pair[ch]]--; if (depth[pair[ch]] < 0) return "unbalanced script"; } }
+  if (depth["("] || depth["{"] || depth["["]) return "unbalanced script";
+  return "";
+}
+function cleanSiteHtml(raw) {
+  let t = String(raw || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  const f = t.match(/```(?:html)?\s*([\s\S]*?)```/i); if (f && /<html|<!doctype/i.test(f[1])) t = f[1].trim();
+  const a = t.search(/<!doctype html|<html/i); if (a > 0) t = t.slice(a);
+  const z = t.toLowerCase().lastIndexOf("</html>"); if (z > 0) t = t.slice(0, z + 7);
+  if (!/<meta[^>]+viewport/i.test(t)) t = t.replace(/<head[^>]*>/i, (m) => m + '<meta name="viewport" content="width=device-width, initial-scale=1">');
+  return t;
+}
+async function generateSite(env, request) {
+  let html = await complete(env, [{ role: "system", content: SITE_SYS }, { role: "user", content: request }], { task: "strong", maxTokens: 6000, temperature: 0.4, maxTries: 4, validate: (o) => siteCheck(cleanSiteHtml(o), request) });
+  return cleanSiteHtml(html);
 }
 
 async function saveSite(env, html) {
@@ -1500,8 +1526,7 @@ async function handleCode(env, chatId, st, request0, fromMenu) {
     await noteAck(env, chatId, writeAck);
     try {
       const msgs = [{ role: "system", content: codeSys(lg) }, { role: "user", content: request }];
-      try { code = stripFences(await geminiChat(env, msgs, { maxTokens: 2500, temperature: 0.3 })); }
-      catch (e) { console.log("code gemini: " + e.message); code = stripFences(await complete(env, msgs)); }
+      code = stripFences(await complete(env, msgs, { task: "strong", maxTokens: 3500 }));
     } catch (e) {
       console.log("code gen: " + e.message);
       await sendMsg(env, chatId, "معرفتش أكتب الكود دلوقتي، جرب تاني بعد شوية.");
@@ -2736,7 +2761,7 @@ export default {
     if (url.pathname === "/llm/code" && request.method === "POST") {
       const b = await request.json().catch(() => ({}));
       if (!b.exp || Date.now() > b.exp || b.tok !== (await llmToken(env, b.exp)) || !Array.isArray(b.messages) || JSON.stringify(b.messages).length > 30000) return new Response("forbidden", { status: 403 });
-      try { return Response.json({ text: await complete(meterEnv(env, ctx), b.messages, { maxTokens: 3500 }) }); }
+      try { return Response.json({ text: await complete(meterEnv(env, ctx), b.messages, { maxTokens: 3500, task: "strong" }) }); }
       catch (e) { return Response.json({ error: "busy" }, { status: 503 }); }
     }
     if (url.pathname === "/stt/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
