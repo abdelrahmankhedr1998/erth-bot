@@ -571,7 +571,7 @@ async function loadCfg(env) {
 
 const STRONG_ORDER = ["groq1", "nvidia", "g25", "g3", "mistral", "or2", "or", "cohere", "zai2", "zai", "groq2", "@extra", "g35l", "g31l", "gl", "cf33", "cfm", "nous", "cfs", "groq3"];
 async function complete(env, messages, opts = {}) {
-  const msgs = withDate(messages);
+  const msgs = opts.noDate ? messages : withDate(messages);
   let lastErr, tries = 0;
   const cfg = await loadCfg(env);
   let pool = poolFor(env, cfg.extra);
@@ -1490,6 +1490,12 @@ function siteCheck(html, req) {
     for (const m of html.matchAll(/font-size\s*:\s*([^;}"']+)/gi)) for (const n of m[1].matchAll(/([\d.]+)\s*(rem|em|px|vw|vmin|vh)/gi)) { const v = parseFloat(n[1]); const u = n[2].toLowerCase(); big = Math.max(big, u === "px" ? v / 16 : u === "vw" || u === "vmin" || u === "vh" ? v / 4 : v); }
     if (big < 5) return "display number too small";
   }
+  const AUTO = /(بيزيد|يزيد|تزيد|بتزيد|يعد|بيعد|يعدّ|تصاعدي).{0,40}(كل|لوحده|لوحدها|تلقائي|ثاني|ثانيه)|(لوحده|تلقائي|automatic|auto).{0,30}(يزيد|بيزيد|عد|زيادة)|increment\w*.{0,30}(every|second|auto)/i;
+  if (AUTO.test(req) && !/(ساعة|ساعه|وقت|clock|time)/i.test(req)) {
+    if (!/setInterval/.test(scripts)) return "auto counter needs setInterval";
+    if (/new Date|toLocale(Time|Date)String|Intl\.DateTimeFormat/.test(scripts)) return "clock instead of counter";
+    if (!/(\+\+|\+=\s*1\b|=\s*\w+\s*\+\s*1\b)/.test(scripts)) return "no increment";
+  }
   const ids = new Set([...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
   for (const m of scripts.matchAll(/getElementById\(\s*["']([^"']+)["']\s*\)/g)) if (!ids.has(m[1])) return "script uses missing id " + m[1];
   let depth = { "(": 0, "{": 0, "[": 0 }; const pair = { ")": "(", "}": "{", "]": "[" };
@@ -1507,7 +1513,7 @@ function cleanSiteHtml(raw) {
   return t;
 }
 async function generateSite(env, request) {
-  let html = await complete(env, [{ role: "system", content: SITE_SYS }, { role: "user", content: request }], { task: "strong", maxTokens: 6000, temperature: 0.4, maxTries: 4, validate: (o) => siteCheck(cleanSiteHtml(o), request) });
+  let html = await complete(env, [{ role: "system", content: SITE_SYS }, { role: "user", content: "طلب المستخدم بالحرف (نفّذ الوظيفة المطلوبة بالظبط، ولا تضيف ساعة أو تاريخ إلا لو طلبهم صراحة):\n" + request }], { task: "strong", noDate: true, maxTokens: 6000, temperature: 0.4, maxTries: 4, validate: (o) => siteCheck(cleanSiteHtml(o), request) });
   return cleanSiteHtml(html);
 }
 
