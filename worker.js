@@ -1273,6 +1273,13 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "live") {
+        let ans = null;
+        try { ans = await liveAnswer(it.arg, text); } catch (e) { console.log("live: " + e.message); }
+        if (ans) { await sendMsg(env, chatId, ans); await putState(env, chatId, st); return null; }
+        // source down: fall through to normal chat/search instead of guessing
+        return await chatReply(env, chatId, st, text, opts);
+      }
       if (it.kind === "remind") await handleReminder(env, chatId, text);
       else if (it.kind === "site") await handleSite(env, chatId, st, text, false);
       else if (it.kind === "image") await handleImagine(env, chatId, st, it.arg, false);
@@ -1284,8 +1291,51 @@ async function routePlainText(env, chatId, st, text, opts) {
   return await chatReply(env, chatId, st, text, opts);
 }
 
+// ----------------------------------------------------------------- live Egypt answers (free public APIs, no invented numbers)
+const CITIES = [
+  ["القاهرة", "Cairo", 30.04, 31.24], ["الاسكندرية", "Alexandria", 31.20, 29.92], ["الإسكندرية", "Alexandria", 31.20, 29.92], ["اسكندرية", "Alexandria", 31.20, 29.92],
+  ["الجيزة", "Giza", 30.01, 31.21], ["اسوان", "Aswan", 24.09, 32.90], ["أسوان", "Aswan", 24.09, 32.90], ["الاقصر", "Luxor", 25.69, 32.64], ["الأقصر", "Luxor", 25.69, 32.64],
+  ["طنطا", "Tanta", 30.79, 31.00], ["المنصورة", "Mansoura", 31.04, 31.38], ["بورسعيد", "Port Said", 31.27, 32.30], ["السويس", "Suez", 29.97, 32.55],
+  ["الاسماعيلية", "Ismailia", 30.59, 32.27], ["الإسماعيلية", "Ismailia", 30.59, 32.27], ["الغردقة", "Hurghada", 27.26, 33.81], ["شرم الشيخ", "Sharm El Sheikh", 27.91, 34.33],
+  ["اسيوط", "Asyut", 27.18, 31.18], ["أسيوط", "Asyut", 27.18, 31.18], ["الفيوم", "Faiyum", 29.31, 30.84], ["المنيا", "Minya", 28.11, 30.75], ["الزقازيق", "Zagazig", 30.59, 31.50],
+];
+function cityIn(t) { for (const c of CITIES) if (t.includes(c[0])) return c; return CITIES[0]; }
+const WMO = (c) => c === 0 ? "صافي" : c <= 2 ? "غيم خفيف" : c === 3 ? "غيم" : (c === 45 || c === 48) ? "شبورة" : (c >= 51 && c <= 57) ? "رذاذ" : (c >= 61 && c <= 67) ? "مطر" : (c >= 71 && c <= 77) ? "تلج" : (c >= 80 && c <= 82) ? "زخات مطر" : c >= 95 ? "رعد ومطر" : "متقلب";
+function t12(hhmm) { const [h, m] = hhmm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "ص" : "م"}`; }
+
+async function liveAnswer(kind, text) {
+  const c = cityIn(text);
+  const f = async (u) => { const r = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error("http " + r.status); return r.json(); };
+  if (kind === "prayer") {
+    const j = await f(`https://api.aladhan.com/v1/timingsByCity?city=${encodeURIComponent(c[1])}&country=Egypt&method=5`);
+    const t = j.data.timings;
+    return `مواعيد الصلاة النهاردة في ${c[0]}:\nالفجر ${t12(t.Fajr)}\nالشروق ${t12(t.Sunrise)}\nالضهر ${t12(t.Dhuhr)}\nالعصر ${t12(t.Asr)}\nالمغرب ${t12(t.Maghrib)}\nالعشاء ${t12(t.Isha)}`;
+  }
+  if (kind === "dollar") {
+    const j = await f("https://open.er-api.com/v6/latest/USD");
+    const r = j.rates && j.rates.EGP;
+    if (!r) throw new Error("no rate");
+    return `الدولار النهاردة حوالي ${r.toFixed(2)} جنيه (سعر السوق، البنوك وشركات الصرافة ممكن تفرق شوية).`;
+  }
+  if (kind === "weather") {
+    const j = await f(`https://api.open-meteo.com/v1/forecast?latitude=${c[2]}&longitude=${c[3]}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Africa%2FCairo&forecast_days=1`);
+    const d = j.daily;
+    return `الجو في ${c[0]} دلوقتي ${Math.round(j.current.temperature_2m)}° والسما ${WMO(j.current.weather_code)}.\nالنهاردة من ${Math.round(d.temperature_2m_min[0])}° لـ ${Math.round(d.temperature_2m_max[0])}°، واحتمال المطر ${d.precipitation_probability_max[0] ?? 0}%.`;
+  }
+  return null;
+}
+
+function liveKind(x) {
+  if (/(مواعيد|مواقيت|ميعاد|موعد)\s*(ال)?(صلاه|صلاة)|(الفجر|الضهر|الظهر|العصر|المغرب|العشاء|العشا)\s*(امتى|إمتى|كام|الساعة كام)|اذان|أذان/.test(x)) return "prayer";
+  if (/(سعر|بكام|كام)\s*(ال)?دولار|الدولار\s*(النهارد[هة]?|بكام|كام|دلوقتي)/.test(x)) return "dollar";
+  if (/(الطقس|الجو)\s*(ايه|إيه|عامل|النهارد[هة]?|دلوقتي|في|عندنا|بكر[هة]?)|حر(ارة)?\s*(ولا|ايه)|هتمطر|مطر(ه|ة)?\s*(النهارد|بكر)/.test(x)) return "weather";
+  return null;
+}
+
 function detectIntent(t) {
   const x = t.trim();
+  const lk = liveKind(x);
+  if (lk && x.length < 120) return { kind: "live", arg: lk };
   if (/^(فكرني|فكّرني|ذكرني|ذكّرني|نبهني|نبّهني)\s/.test(x) && x.length < 300) return { kind: "remind" };
   if (x.length < 8 || x.length > 600) return null;
   const ask = "(?:اعمل|اعملي|اعملّي|اعملى|صمم|صممّي|صمملي|جهز|جهزلي|سوي|ابني|ابنيلي)";
