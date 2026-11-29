@@ -70,6 +70,7 @@ const HELP_TEXT =
   "• ابعت فويس وأرد عليك بصوتي\n\n" +
   "أوامر سريعة:\n" +
   "/imagine وصف الصورة\n" +
+  "/edit  تعديل صورة (ابعتها ومعاها المطلوب)\n" +
   "/search موضوع البحث\n" +
   "/pdf  /excel  /word  موضوع الملف\n" +
   "/site وصف الموقع\n" +
@@ -87,6 +88,7 @@ const SECTION_PROMPTS = {
   chat: "اتفضل، احكيلي أو اسألني أي حاجة",
   search: "اكتب اللي عايز تدور عليه",
   image: "اكتب وصف الصورة اللي عايزها",
+  edit: "ابعت الصورة ومعاها في الكابشن عايزني أعدّلها إزاي (مثلاً: خلي الخلفية بحر)",
   pdf: "اكتب موضوع ملف الـ PDF",
   xlsx: "اكتب المطلوب في ملف الإكسل",
   docx: "اكتب موضوع ملف الوورد",
@@ -142,6 +144,7 @@ function typing(env, chatId, action = "typing") {
 
 async function tgFileBytes(env, fileId) {
   if (env.__voice) return env.__voice;
+  if (env.__photo) return env.__photo;
   const j = await tg(env, "getFile", { file_id: fileId });
   const path = j?.result?.file_path;
   if (!path) return null;
@@ -521,16 +524,105 @@ async function handleSearch(env, chatId, st, query, fromMenu) {
 
 // ----------------------------------------------------------------- imagine / vision
 
+const EDIT_RE = /^\s*(عد[ّ]?ل|غ[يّ]+ر|خل[ّ]?ي|شيل|امسح|ازل|أزل|ضيف|أضف|حط|لو[ّ]?ن|حو[ّ]?ل|بد[ّ]?ل|رك[ّ]?ب|edit|change|make|add|remove|turn)/i;
+
+async function toEnglishPrompt(env, text) {
+  if (!/[\u0600-\u06FF]/.test(text)) return text;
+  try {
+    const out = await complete(env, [{ role: "user", content: "Translate this into one short, vivid English image prompt. Output only the prompt, nothing else:\n" + text.slice(0, 600) }], { maxTokens: 150 });
+    const t = out.trim().replace(/^["']|["']$/g, "");
+    return t.length > 3 ? t.slice(0, 600) : text;
+  } catch { return text; }
+}
+
+function jpegSize(b) {
+  try {
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      let i = 2;
+      while (i < b.length) {
+        if (b[i] !== 0xff) { i++; continue; }
+        const m = b[i + 1];
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8] };
+        i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+      }
+    }
+  } catch {}
+  return { w: 1024, h: 1024 };
+}
+
+function fitSize(w, h, max) {
+  const k = Math.min(1, max / Math.max(w, h));
+  const r = (v) => Math.max(256, Math.round((v * k) / 16) * 16);
+  return { w: r(w), h: r(h) };
+}
+
+async function cfImageRun(env, model, form) {
+  const isForm = typeof FormData !== "undefined" && form instanceof FormData;
+  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/ai/run/${model}`, {
+    method: "POST", headers: isForm ? { Authorization: `Bearer ${env.CF_API_TOKEN}` } : { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" }, body: isForm ? form : JSON.stringify(form),
+  });
+  const j = await r.json().catch(() => ({}));
+  const b64 = j?.result?.image;
+  if (!r.ok || !b64) throw new Error(`cf image ${r.status}`);
+  const bin = atob(b64); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function sendPhotoBytes(env, chatId, bytes, caption) {
+  if (env.__cap) { let bin = ""; for (const x of bytes) bin += String.fromCharCode(x); env.__cap.push({ method: "sendPhoto", body: { caption: caption || "(bytes " + bytes.length + ")" }, audio: btoa(bin) }); return true; }
+  const fd = new FormData();
+  fd.append("chat_id", String(chatId));
+  if (caption) fd.append("caption", caption.slice(0, 900));
+  fd.append("photo", new Blob([bytes], { type: "image/jpeg" }), "img.jpg");
+  const r = await fetch(`${TG}${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: fd });
+  const j = await r.json().catch(() => ({}));
+  return !!j.ok;
+}
+
 async function handleImagine(env, chatId, st, prompt, fromMenu) {
   if (!prompt) {
     await sendMsg(env, chatId, "اكتب وصف الصورة بعد الأمر، مثال:\n/imagine قطة بتشرب قهوة في قهوة بلدي");
     return;
   }
   await typing(env, chatId, "upload_photo");
-  const url = `${POLL_IMG}/${encodeURIComponent(prompt.slice(0, 800))}?width=768&height=768&nologo=true&seed=${Date.now()}`;
+  const en = await toEnglishPrompt(env, prompt);
+  let ok = false;
+  if (!env.__nopoll) {
+  const url = `${POLL_IMG}/${encodeURIComponent(en.slice(0, 800))}?width=768&height=768&nologo=true&seed=${Date.now()}`;
   const j = await tg(env, "sendPhoto", { chat_id: chatId, photo: url });
-  if (!j.ok) await sendMsg(env, chatId, "في طلبات صور كتير دلوقتي، جرب بعد دقيقة.");
+  ok = !!j.ok;
+  }
+  if (!ok && env.CF_API_TOKEN) {
+    try {
+      const img = await cfImageRun(env, "@cf/black-forest-labs/flux-1-schnell", { prompt: en, steps: 4 });
+      ok = await sendPhotoBytes(env, chatId, img);
+    } catch (e) { console.log("imagine cf: " + e.message); }
+  }
+  if (!ok) await sendMsg(env, chatId, "الصور زحمة دلوقتي، جرب بعد دقيقة 🙏");
   else if (fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("image"));
+}
+
+async function handleEdit(env, chatId, st, fileId, instruction) {
+  await typing(env, chatId, "upload_photo");
+  const bytes = await tgFileBytes(env, fileId);
+  if (!bytes) { await sendMsg(env, chatId, "مش قادر أفتح الصورة، ابعتها تاني."); return; }
+  const en = await toEnglishPrompt(env, instruction);
+  const dm = jpegSize(bytes); const { w, h } = fitSize(dm.w, dm.h, 1024);
+  try {
+    const form = new FormData();
+    form.append("prompt", en);
+    form.append("input_image_0", new Blob([bytes], { type: "image/jpeg" }), "in.jpg");
+    form.append("width", String(w)); form.append("height", String(h));
+    let out;
+    try { out = await cfImageRun(env, "@cf/black-forest-labs/flux-2-klein-9b", form); }
+    catch (e) { console.log("edit 9b: " + e.message); out = await cfImageRun(env, "@cf/black-forest-labs/flux-2-klein-4b", form); }
+    if (!(await sendPhotoBytes(env, chatId, out))) throw new Error("send failed");
+    await sendMsg(env, chatId, AGAIN_TEXT, againKb("edit"));
+  } catch (e) {
+    console.log("edit: " + e.message);
+    await sendMsg(env, chatId, "معرفتش أعدّل الصورة دلوقتي، جرب تاني بعد شوية 🙏");
+  }
 }
 
 async function handleVision(env, chatId, st, photo, caption) {
@@ -1059,7 +1151,7 @@ function menuKb(env) {
     [B("📄 PDF", "pdf"), B("📊 إكسل", "xlsx")],
     [B("📝 وورد", "docx"), B("🌐 موقع", "site")],
     [B("🎬 فيديو من صورك", "montage"), B("💻 كود", "code")],
-    [B("🎨 ستيكرات", "stickers")],
+    [B("✏️ تعديل صورة", "edit"), B("🎨 ستيكرات", "stickers")],
   ];
   if (env.TAVILY_API_KEY) rows.splice(1, 0, [B("🔍 بحث في النت", "search")]);
   return { inline_keyboard: rows };
@@ -1090,7 +1182,7 @@ async function handleCallback(env, cb) {
     await sendMsg(env, chatId, SECTION_PROMPTS.chat);
     return;
   }
-  const map = { search: "search", image: "image", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers", site: "site", montage: "montage", code: "code" };
+  const map = { search: "search", image: "image", edit: "edit", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers", site: "site", montage: "montage", code: "code" };
   if (map[action]) {
     st.section = map[action]; await putState(env, chatId, st);
     await sendMsg(env, chatId, SECTION_PROMPTS[map[action]]);
@@ -1106,6 +1198,10 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (section) { st.section = null; }
   switch (section) {
     case "search": await handleSearch(env, chatId, st, text, true); await putState(env, chatId, st); return null;
+    case "edit":
+      if (st.editPhoto) { await handleEdit(env, chatId, st, st.editPhoto, text); st.editPhoto = null; }
+      else { st.section = "edit"; await sendMsg(env, chatId, SECTION_PROMPTS.edit); }
+      await putState(env, chatId, st); return null;
     case "image": await handleImagine(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     case "pdf": case "xlsx": case "docx": await handleDocument(env, chatId, st, section, text, true); await putState(env, chatId, st); return null;
     case "site": await handleSite(env, chatId, st, text, true); await putState(env, chatId, st); return null;
@@ -1113,7 +1209,30 @@ async function routePlainText(env, chatId, st, text, opts) {
     case "code": await handleCode(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     default: break;
   }
+  if (!(opts && opts.voice)) {
+    const it = detectIntent(text);
+    if (it) {
+      if (it.kind === "site") await handleSite(env, chatId, st, text, false);
+      else if (it.kind === "image") await handleImagine(env, chatId, st, it.arg, false);
+      else await handleDocument(env, chatId, st, it.kind, text, false);
+      await putState(env, chatId, st);
+      return null;
+    }
+  }
   return await chatReply(env, chatId, st, text, opts);
+}
+
+function detectIntent(t) {
+  const x = t.trim();
+  if (x.length < 8 || x.length > 600) return null;
+  const ask = "(?:اعمل|اعملي|اعملّي|اعملى|صمم|صممّي|صمملي|جهز|جهزلي|سوي|ابني|ابنيلي)";
+  if (new RegExp("^(?:لو سمحت\\s+|ممكن\\s+)?" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:موقع|صفحة ويب|صفحه ويب|لاندينج)").test(x)) return { kind: "site" };
+  const m = x.match(/^(?:ارسم|ارسملي|ارسم لي|ارسمي)\s+(.{4,})/);
+  if (m) return { kind: "image", arg: m[1] };
+  if (new RegExp("^" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:ملف\\s+)?(?:pdf|PDF|بي دي اف)").test(x)) return { kind: "pdf" };
+  if (new RegExp("^" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:ملف\\s+|جدول\\s+)?(?:اكسل|إكسل|excel|Excel)").test(x)) return { kind: "xlsx" };
+  if (new RegExp("^" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:ملف\\s+)?(?:وورد|word|Word)").test(x)) return { kind: "docx" };
+  return null;
 }
 
 async function handleMessage(env, msg) {
@@ -1151,6 +1270,7 @@ async function handleMessage(env, msg) {
         st.section = null; await putState(env, chatId, st);
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
       case "/search": await handleSearch(env, chatId, st, argument, false); return;
+      case "/edit": case "/تعديل": st.section = "edit"; st.editPhoto = null; await putState(env, chatId, st); await sendMsg(env, chatId, SECTION_PROMPTS.edit); return;
       case "/imagine": case "/صورة": await handleImagine(env, chatId, st, argument, false); return;
       case "/pdf": await handleDocument(env, chatId, st, "pdf", argument, false); return;
       case "/excel": case "/xlsx": await handleDocument(env, chatId, st, "xlsx", argument, false); return;
@@ -1212,7 +1332,10 @@ async function handleMessage(env, msg) {
 
   if (msg.photo) {
     const caption = (msg.caption || "").trim();
-    if (caption) { await handleVision(env, chatId, st, msg.photo[msg.photo.length - 1], caption); return; }
+    const best = msg.photo[msg.photo.length - 1];
+    if (caption && (st.section === "edit" || EDIT_RE.test(caption))) { st.section = null; await handleEdit(env, chatId, st, best.file_id, caption); await putState(env, chatId, st); return; }
+    if (!caption && st.section === "edit") { st.editPhoto = best.file_id; await putState(env, chatId, st); await sendMsg(env, chatId, "استلمت الصورة ✅ عايزني أعدّل فيها إيه؟"); return; }
+    if (caption) { await handleVision(env, chatId, st, best, caption); return; }
     if (st.section === "stickers") { await handleStickerMedia(env, chatId, st, msg.photo[msg.photo.length - 1].file_id, "static", ".png"); return; }
     if (st.section === "montage") { await handleMontageMedia(env, chatId, st, msg.photo[msg.photo.length - 1].file_id); return; }
     await handleVision(env, chatId, st, msg.photo[msg.photo.length - 1], "");
@@ -1463,7 +1586,7 @@ export default {
     if (url.pathname === "/dry/msg" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await request.json().catch(() => ({}));
       const cap = [];
-      const denv = new Proxy(env, { get(t, p) { return p === "__cap" ? cap : t[p]; } });
+      const denv = new Proxy(env, { get(t, p) { return p === "__cap" ? cap : p === "__nopoll" ? !!b.nopoll : t[p]; } });
       const msg = { chat: { id: b.chat_id }, text: b.text, ...(b.extra || {}) };
       try { if (b.callback) await handleCallback(denv, { id: "x", data: b.callback, message: { chat: { id: b.chat_id } }, from: { id: b.chat_id } }); else await handleMessage(denv, msg); }
       catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
@@ -1474,13 +1597,14 @@ export default {
       const cid = Number(url.searchParams.get("chat_id"));
       const bytes = new Uint8Array(await request.arrayBuffer());
       const cap = [];
-      const denv = new Proxy(env, { get(t, p) { return p === "__cap" ? cap : p === "__voice" ? bytes : t[p]; } });
+      const isPhoto = url.searchParams.get("kind") === "photo";
+      const denv = new Proxy(env, { get(t, p) { return p === "__cap" ? cap : (p === "__voice" && !isPhoto) ? bytes : (p === "__photo" && isPhoto) ? bytes : t[p]; } });
       const t0 = Date.now();
       await withChatLock(env, String(cid), async () => {
-        try { await handleMessage(denv, { chat: { id: cid }, voice: { file_id: "dry" } }); } catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
+        try { await handleMessage(denv, isPhoto ? { chat: { id: cid }, photo: [{ file_id: "dry" }], caption: url.searchParams.get("caption") || "" } : { chat: { id: cid }, voice: { file_id: "dry" } }); } catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
       });
       const st = await getState(env, cid);
-      const au = cap.find((c) => c.method === "sendAudio");
+      const au = cap.find((c) => c.method === "sendAudio" || c.method === "sendPhoto");
       return Response.json({ ms: Date.now() - t0, sent: cap.filter((c) => c.method !== "sendChatAction").map((c) => ({ m: c.method, text: c.body.text || c.body.caption })), audio: au ? au.audio : null, last_user: (st.history || []).filter((m) => m.role === "user").slice(-1)[0]?.content, history_len: (st.history || []).length });
     }
     if (url.pathname === "/stt/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
