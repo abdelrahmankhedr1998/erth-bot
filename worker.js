@@ -682,10 +682,16 @@ async function handleCode(env, chatId, st, request, fromMenu) {
   await noteAck(env, chatId, writeAck);
   let code;
   try {
-    code = stripFences(await geminiChat(env, [
+    const msgs = [
       { role: "system", content: CODE_SYS },
       { role: "user", content: request },
-    ], { maxTokens: 1500, temperature: 0.4 }));
+    ];
+    try {
+      code = stripFences(await geminiChat(env, msgs, { maxTokens: 1500, temperature: 0.4 }));
+    } catch (e) {
+      console.log("code gemini: " + e.message);
+      code = stripFences(await complete(env, msgs));
+    }
   } catch (e) {
     console.log("code gen: " + e.message);
     await sendMsg(env, chatId, "معرفتش أكتب الكود دلوقتي، جرب تاني بعد شوية.");
