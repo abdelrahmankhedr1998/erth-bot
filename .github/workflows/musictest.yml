@@ -20,11 +20,14 @@ jobs:
               i=p(text=[txt],padding=True,return_tensors="pt")
               a=m.generate(**i,max_new_tokens=768)
               w.write(f"{n}.wav",m.config.audio_encoder.sampling_rate,a[0,0].numpy()); print(n,time.time()-t,flush=True)
-          from diffusers import AudioLDM2Pipeline
-          pl=AudioLDM2Pipeline.from_pretrained("cvssp/audioldm2")
-          au=pl("three knocks on a wooden door",num_inference_steps=40,audio_length_in_s=4.0).audios[0]
-          w.write("knock.wav",16000,au); print("knock",time.time()-t)
+          from diffusers import AudioLDMPipeline
+          torch.set_default_dtype(torch.float32)
+          pl=AudioLDMPipeline.from_pretrained("cvssp/audioldm-s-full-v2",torch_dtype=torch.float32)
+          au=pl("three knocks on a wooden door",num_inference_steps=30,audio_length_in_s=4.0).audios[0]
+          import numpy as np
+          w.write("knock.wav",16000,au.astype(np.float32)); print("knock",time.time()-t)
           P
           python g.py
-      - uses: actions/upload-artifact@v4
+      - if: always()
+        uses: actions/upload-artifact@v4
         with: {name: samples, path: "*.wav"}
