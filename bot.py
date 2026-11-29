@@ -108,6 +108,74 @@ MACRO_TEXT = (
 
 ERROR_TEXT = "حصل خطأ غير متوقع، جرب تاني."
 
+# --------------------------------------------------------------------------- menu
+
+MENU_TEXT = "دي كل حاجة أعرف أعملها، اختار اللي عايزه 👇"
+
+SECTION_PROMPTS = {
+    "chat": "اتفضل يا صاحبي، احكيلي أو اسألني أي حاجة 👇",
+    "image": "ابعت وصف الصورة اللي عايزها 🎨",
+    "pdf": "اكتب موضوع ملف الـ PDF أو المحتوى اللي عايزه 📄",
+    "xlsx": "اكتب المطلوب في ملف الإكسل 📊",
+    "stickers": "ابعت الصور أو الفيديوهات اللي عايز تحولها ستيكرات 🩹 ولما تخلص ابعت /done",
+}
+
+SOON_TEXT = "لسه شغالين عليها 🙌 مواقع الويب والصوت جايين قريب."
+
+AGAIN_TEXT = "عايز حاجة تانية؟"
+
+
+def menu_keyboard() -> dict:
+    return {"inline_keyboard": [
+        [{"text": "🗣 كلام مع إيرث", "callback_data": "m:chat"}],
+        [{"text": "🎨 صور من وصف", "callback_data": "m:image"}],
+        [{"text": "📄 ملف PDF", "callback_data": "m:pdf"}],
+        [{"text": "📊 ملف إكسل", "callback_data": "m:xlsx"}],
+        [{"text": "🩹 ستيكرات واتساب", "callback_data": "m:stickers"}],
+        [{"text": "🔜 المزيد: موقع ويب وصوت (قريب)", "callback_data": "m:soon"}],
+    ]}
+
+
+def again_keyboard(section: str) -> dict:
+    return {"inline_keyboard": [[
+        {"text": "🔁 حاجة تانية", "callback_data": f"m:{section}"},
+        {"text": "📋 القائمة", "callback_data": "m:menu"},
+    ]]}
+
+
+def send_menu(chat_id: int) -> None:
+    ai.set_section(chat_id, None)
+    api.send_message(chat_id, MENU_TEXT, reply_markup=menu_keyboard())
+
+
+def handle_callback(cb: dict) -> None:
+    cb_id = cb.get("id")
+    msg = cb.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id") or (cb.get("from") or {}).get("id")
+    data = cb.get("data") or ""
+    if not cb_id:
+        return
+    if chat_id is None or not is_allowed(chat_id) or not data.startswith("m:"):
+        try:
+            api.answer_callback_query(cb_id)
+        except Exception:
+            pass
+        return
+    action = data[2:]
+    if action == "soon":
+        api.answer_callback_query(cb_id, text=SOON_TEXT, show_alert=True)
+        return
+    if action == "menu":
+        api.answer_callback_query(cb_id)
+        send_menu(chat_id)
+        return
+    if action in SECTION_PROMPTS:
+        api.answer_callback_query(cb_id)
+        ai.set_section(chat_id, action)
+        api.send_message(chat_id, SECTION_PROMPTS[action])
+        return
+    api.answer_callback_query(cb_id)
+
 # Image-generation triggers: an explicit command, or a message that starts with one
 # of these phrases (the rest of the message is the prompt).
 IMAGE_TRIGGERS = [
@@ -289,6 +357,8 @@ def build_and_send_pack(chat_id: int) -> None:
     )
     api.send_document(chat_id, "stickers.wastickers", blob, caption=caption,
                       mime="application/zip")
+    if ai.get_section(chat_id) == "stickers":
+        api.send_message(chat_id, AGAIN_TEXT, reply_markup=again_keyboard("stickers"))
 
 
 def publish_telegram_set(chat_id: int) -> None:
@@ -351,7 +421,7 @@ def handle_vision(chat_id: int, photo: dict, caption: str) -> None:
     send_long(chat_id, reply)
 
 
-def handle_imagine(chat_id: int, prompt: str) -> None:
+def handle_imagine(chat_id: int, prompt: str, from_menu: bool = False) -> None:
     if not prompt:
         api.send_message(chat_id, "اكتب وصف الصورة بعد الأمر، مثال:\n/imagine قطة بتشرب قهوة في قهوة بلدي")
         return
@@ -369,9 +439,12 @@ def handle_imagine(chat_id: int, prompt: str) -> None:
         api.send_photo(chat_id, image, caption=f"🎨 {prompt[:200]}")
     except TelegramError as exc:
         api.send_message(chat_id, f"الصورة اتعملت بس معرفتش أبعتها: {exc}")
+        return
+    if from_menu:
+        api.send_message(chat_id, AGAIN_TEXT, reply_markup=again_keyboard("image"))
 
 
-def handle_document(chat_id: int, kind: str, request_text: str) -> None:
+def handle_document(chat_id: int, kind: str, request_text: str, from_menu: bool = False) -> None:
     if not request_text:
         example = "/pdf تقرير عن أسعار الحديد الشهر ده" if kind == "pdf" else "/excel جدول مصاريف شهرية بمعادلات تجميع"
         api.send_message(chat_id, f"اكتب المطلوب بعد الأمر، مثال:\n{example}")
@@ -408,6 +481,9 @@ def handle_document(chat_id: int, kind: str, request_text: str) -> None:
         api.send_document(chat_id, filename, blob, caption=caption)
     except TelegramError as exc:
         api.send_message(chat_id, f"الملف اتعمل بس معرفتش أبعته: {exc}")
+        return
+    if from_menu:
+        api.send_message(chat_id, AGAIN_TEXT, reply_markup=again_keyboard(kind))
 
 
 # --------------------------------------------------------------------------- routing
@@ -425,8 +501,12 @@ def handle_message(msg: dict) -> None:
     if text.startswith("/"):
         command = text.split()[0].split("@")[0].lower()
         argument = text[len(command):].strip()
+        if command not in ("/done", "/clear"):  # sticker session survives /done and /clear
+            ai.set_section(chat_id, None)
         if command in ("/start", "/help"):
-            api.send_message(chat_id, WELCOME)
+            api.send_message(chat_id, WELCOME, reply_markup=menu_keyboard())
+        elif command == "/menu":
+            send_menu(chat_id)
         elif command in ("/imagine", "/صورة"):
             handle_imagine(chat_id, argument)
         elif command == "/mode":
@@ -499,15 +579,25 @@ def handle_message(msg: dict) -> None:
         return
 
     if text:
+        section = ai.get_section(chat_id)
         doc = extract_doc_request(text)
         if doc is not None:
-            handle_document(chat_id, doc[0], doc[1])
+            handle_document(chat_id, doc[0], doc[1], from_menu=section in ("pdf", "xlsx"))
+            return
+        if section in ("pdf", "xlsx"):
+            handle_document(chat_id, section, text, from_menu=True)
             return
         prompt = extract_image_prompt(text)
         if prompt is not None:
-            handle_imagine(chat_id, prompt)
-        else:
-            handle_chat(chat_id, text)
+            handle_imagine(chat_id, prompt, from_menu=section == "image")
+            return
+        if section == "image":
+            handle_imagine(chat_id, text, from_menu=True)
+            return
+        if section == "stickers":
+            api.send_message(chat_id, "ابعت الصور أو الفيديوهات 🩹 ولما تخلص ابعت /done")
+            return
+        handle_chat(chat_id, text)
         return
 
     api.send_message(chat_id, UNKNOWN_TEXT)
@@ -515,6 +605,10 @@ def handle_message(msg: dict) -> None:
 
 def dispatch(update: dict) -> None:
     try:
+        callback = update.get("callback_query")
+        if callback:
+            handle_callback(callback)
+            return
         message = update.get("message") or update.get("edited_message")
         if message:
             handle_message(message)

@@ -45,7 +45,7 @@ class TelegramAPI:
             "setWebhook",
             url=url,
             secret_token=secret_token,
-            allowed_updates=["message"],
+            allowed_updates=["message", "callback_query"],
             drop_pending_updates=False,  # deliver messages that arrived while the service was asleep
         )
 
@@ -53,7 +53,17 @@ class TelegramAPI:
         return self.call("deleteWebhook", drop_pending_updates=False)
 
     def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
-        return self.call("getUpdates", offset=offset, timeout=timeout, allowed_updates=["message"])
+        return self.call("getUpdates", offset=offset, timeout=timeout,
+                         allowed_updates=["message", "callback_query"])
+
+    def answer_callback_query(self, callback_query_id: str, text: str | None = None,
+                              show_alert: bool = False) -> bool:
+        return self.call(
+            "answerCallbackQuery",
+            callback_query_id=callback_query_id,
+            text=text,
+            show_alert="true" if show_alert else "false",
+        )
 
     def send_message(self, chat_id: int, text: str, **extra: Any) -> dict:
         return self.call(

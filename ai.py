@@ -93,15 +93,18 @@ class ChatPrefs:
     def __init__(self, mode: str = DEFAULT_MODE) -> None:
         self.mode = mode
         self.history: list[dict] = []
+        self.section: str | None = None  # active menu section, if any
 
     def to_json(self) -> dict:
-        return {"mode": self.mode, "history": self.history[-MAX_HISTORY:]}
+        return {"mode": self.mode, "history": self.history[-MAX_HISTORY:], "section": self.section}
 
     @classmethod
     def from_json(cls, data: dict) -> "ChatPrefs":
         prefs = cls(mode=data.get("mode", DEFAULT_MODE))
         history = data.get("history") or []
         prefs.history = [m for m in history if m.get("role") in ("user", "assistant") and m.get("content")][-MAX_HISTORY:]
+        section = data.get("section")
+        prefs.section = section if isinstance(section, str) else None
         return prefs
 
 
@@ -125,6 +128,14 @@ def set_mode(chat_id: int, word: str) -> str | None:
     if mode:
         prefs_for(chat_id).mode = mode
     return mode
+
+
+def set_section(chat_id: int, section: str | None) -> None:
+    prefs_for(chat_id).section = section
+
+
+def get_section(chat_id: int) -> str | None:
+    return prefs_for(chat_id).section
 
 
 # --------------------------------------------------------------------------- providers
