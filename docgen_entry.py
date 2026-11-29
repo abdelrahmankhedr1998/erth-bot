@@ -70,7 +70,7 @@ def run_code(chat_id: int, payload: dict, dry: bool) -> None:
     while True:
         rc, out, err, d, files = sandbox.run(lang, code)
         print("CODE_RUN lang=%s rc=%s fixes=%d\n--- stdout ---\n%s\n--- stderr ---\n%s" % (lang, rc, fixes, out[-3000:], err[-3000:]), flush=True)
-        if rc == 0 or fixes >= 2 or rc == -1 or "ثانية واتوقف" in err:
+        if rc == 0 or fixes >= 2 or rc in (-1, 124, 137) or "ثانية واتوقف" in err:
             break
         try:
             fixed = _strip_fences(_llm(payload, msgs + [{"role": "user", "content": "Error output:\n" + (err or out)[-1500:] + "\nReturn the full corrected program only."}], ai))
@@ -89,6 +89,8 @@ def run_code(chat_id: int, payload: dict, dry: bool) -> None:
     note = (" (صلحت الكود تلقائياً بعد %d محاولة)" % fixes) if fixes and rc == 0 else ""
     if rc == 0:
         text = "شغلت الكود (%s) ✅%s\nالنتيجة:\n<pre>%s</pre>" % (label, note, html.escape(body[:3000] or "(مفيش output)"))
+    elif rc in (-1, 124, 137):
+        text = "الكود (%s) فضل شغال أكتر من دقيقة فوقفته. غالباً بيشغّل سيرفر أو بيستنى إدخال أو لفة مالهاش آخر. لو عايز موقع استخدم أداة «موقع»، ولو برنامج حسابي اكتبه ينتهي لوحده." % label
     else:
         text = "الكود (%s) طلع خطأ حتى بعد محاولات الإصلاح:\n<pre>%s</pre>" % (label, html.escape((err or body)[-2500:] or "خطأ غير معروف"))
     for chunk in _chunks(text):
@@ -164,8 +166,9 @@ def _strip_fences(t: str) -> str:
     t = t.strip()
     if t.startswith("```"):
         t = t.split("\n", 1)[1] if "\n" in t else ""
-        if t.rstrip().endswith("```"):
-            t = t.rstrip()[:-3]
+    t = t.rstrip()
+    if t.endswith("```"):
+        t = t[:-3]
     return t.strip()
 
 
