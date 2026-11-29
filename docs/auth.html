@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إيرث — ربط جوجل</title>
+<style>
+  body { font-family: Tahoma, Arial, sans-serif; background:#0f1115; color:#eee; display:flex; justify-content:center; padding:40px 16px; }
+  .card { max-width:520px; width:100%; background:#1a1d24; border-radius:16px; padding:32px; text-align:center; }
+  h1 { font-size:22px; margin:0 0 12px; }
+  p { color:#aab; line-height:1.9; }
+  #code { direction:ltr; display:block; word-break:break-all; background:#0f1115; border:1px solid #333; border-radius:10px; padding:14px; margin:16px 0; font-family:monospace; font-size:15px; color:#7ee787; }
+  button { background:#238636; color:#fff; border:0; border-radius:10px; padding:12px 28px; font-size:16px; cursor:pointer; }
+  #err { color:#ff7b72; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>إيرث 🤝 جوجل</h1>
+  <div id="ok" style="display:none">
+    <p>الكود بتاعك جاهز. انسخه وابعته للبوت في تليجرام.</p>
+    <code id="code"></code>
+    <button onclick="copyCode()">انسخ الكود</button>
+    <p id="copied" style="display:none;color:#7ee787">اتنسخ ✅ ابعته للبوت دلوقتي</p>
+  </div>
+  <div id="fail" style="display:none">
+    <p id="err">حصلت مشكلة في الربط. ارجع للبوت وجرب من الأول.</p>
+  </div>
+</div>
+<script>
+  var params = new URLSearchParams(location.search);
+  var code = params.get('code');
+  if (code) {
+    document.getElementById('ok').style.display = 'block';
+    document.getElementById('code').textContent = code;
+  } else {
+    document.getElementById('fail').style.display = 'block';
+    var e = params.get('error');
+    if (e === 'access_denied') document.getElementById('err').textContent = 'الربط اتلغى. لو كان بالغلط، جرب تاني من البوت.';
+  }
+  function copyCode() {
+    navigator.clipboard.writeText(code).then(function() {
+      document.getElementById('copied').style.display = 'block';
+    });
+  }
+</script>
+</body>
+</html>

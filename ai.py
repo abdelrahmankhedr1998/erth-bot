@@ -95,6 +95,7 @@ class ChatPrefs:
         self.history: list[dict] = []
         self.section: str | None = None  # active menu section, if any
         self.summary = ""  # durable memory: rolling summary of older context
+        self.links: dict[str, dict] = {}  # connected accounts (الروابط), per service
         self._compacting = False
 
     def to_json(self) -> dict:
@@ -103,6 +104,7 @@ class ChatPrefs:
             "history": self.history[-MAX_HISTORY:],
             "section": self.section,
             "summary": self.summary,
+            "links": self.links,
         }
 
     @classmethod
@@ -114,6 +116,8 @@ class ChatPrefs:
         prefs.section = section if isinstance(section, str) else None
         summary = data.get("summary")
         prefs.summary = summary if isinstance(summary, str) else ""
+        links = data.get("links")
+        prefs.links = links if isinstance(links, dict) else {}
         return prefs
 
 

@@ -32,6 +32,7 @@ import time
 from flask import Flask, jsonify, request
 
 import ai
+import links
 import docxgen
 import pdfgen
 import state
@@ -117,7 +118,7 @@ AGAIN_TEXT = "عايز حاجة تانية؟"
 
 
 def menu_keyboard() -> dict:
-    return {"inline_keyboard": [
+    rows = [
         [{"text": "كلام", "callback_data": "m:chat"}],
         [{"text": "صورة من وصف", "callback_data": "m:image"}],
         [{"text": "ملف PDF", "callback_data": "m:pdf"}],
@@ -125,7 +126,10 @@ def menu_keyboard() -> dict:
         [{"text": "ملف وورد", "callback_data": "m:docx"}],
         [{"text": "ستيكرات", "callback_data": "m:stickers"}],
         [{"text": "قريبًا: صوت، فيديو، كودينج، مونتاج", "callback_data": "m:soon"}],
-    ]}
+    ]
+    if links.google_ready():
+        rows.insert(6, [{"text": "الروابط", "callback_data": "m:links"}])
+    return {"inline_keyboard": rows}
 
 
 def again_keyboard(section: str) -> dict:
@@ -138,6 +142,33 @@ def again_keyboard(section: str) -> dict:
 def send_menu(chat_id: int) -> None:
     ai.set_section(chat_id, None)
     api.send_message(chat_id, MENU_TEXT, reply_markup=menu_keyboard())
+
+
+def send_links(chat_id: int) -> None:
+    st = links.status(chat_id)
+    if st:
+        email = st.get("email") or ""
+        text = "جوجل: متصل ✅" + (f" ({email})" if email else "")
+        kb = {"inline_keyboard": [
+            [{"text": "آخر ملفاتي على Drive", "callback_data": "m:link_drive"}],
+            [{"text": "فك الربط", "callback_data": "m:link_disconnect"}],
+            [{"text": "القائمة", "callback_data": "m:menu"}],
+        ]}
+        api.send_message(chat_id, text, reply_markup=kb)
+        return
+    ai.set_section(chat_id, "links")
+    kb = {"inline_keyboard": [
+        [{"text": "ربط جوجل", "url": links.auth_url(chat_id)}],
+        [{"text": "القائمة", "callback_data": "m:menu"}],
+    ]}
+    api.send_message(
+        chat_id,
+        "هنربط جوجل (Drive، شيتس، Gmail).\n"
+        "١) دوس «ربط جوجل» ووافق على الصلاحيات\n"
+        "٢) هتتحول لصفحة فيها كود — انسخه\n"
+        "٣) ابعتهولي هنا",
+        reply_markup=kb,
+    )
 
 
 def handle_callback(cb: dict) -> None:
@@ -160,6 +191,28 @@ def handle_callback(cb: dict) -> None:
     if action == "menu":
         api.answer_callback_query(cb_id)
         send_menu(chat_id)
+        return
+    if action == "links":
+        api.answer_callback_query(cb_id)
+        send_links(chat_id)
+        return
+    if action == "link_disconnect":
+        api.answer_callback_query(cb_id)
+        links.disconnect(chat_id)
+        api.send_message(chat_id, "اتفك الربط. لو عايز تربط تاني، من القائمة ← الروابط.")
+        return
+    if action == "link_drive":
+        api.answer_callback_query(cb_id)
+        try:
+            names = links.recent_drive_files(chat_id)
+        except Exception:
+            log.warning("drive listing failed for chat %s", chat_id)
+            api.send_message(chat_id, "مش قادر أوصل Drive دلوقتي. لو الربط قديم، فكّه واربط من الأول.")
+            return
+        if names:
+            api.send_message(chat_id, "آخر ملفاتك على Drive:\n" + "\n".join(f"• {n}" for n in names))
+        else:
+            api.send_message(chat_id, "مفيش ملفات على Drive لسه.")
         return
     if action in SECTION_PROMPTS:
         api.answer_callback_query(cb_id)
@@ -509,6 +562,11 @@ def handle_message(msg: dict) -> None:
             api.send_message(chat_id, WELCOME, reply_markup=menu_keyboard())
         elif command == "/menu":
             send_menu(chat_id)
+        elif command == "/links":
+            if links.google_ready():
+                send_links(chat_id)
+            else:
+                api.send_message(chat_id, SOON_TEXT)
         elif command in ("/imagine", "/صورة"):
             if argument:
                 handle_imagine(chat_id, argument)
@@ -633,6 +691,16 @@ def handle_message(msg: dict) -> None:
             return
         if section == "stickers":
             api.send_message(chat_id, "ابعت الصور أو الفيديوهات 🩹 ولما تخلص ابعت /done")
+            return
+        if section == "links":
+            try:
+                email = links.exchange_code(chat_id, text)
+            except ValueError:
+                api.send_message(chat_id, "الكود مش شغال. اتأكد إنك نسخته كله من الصفحة وجرب تاني.")
+                return
+            ai.set_section(chat_id, None)
+            api.send_message(chat_id, "اتربط ✅" + (f" ({email})" if email else ""))
+            send_links(chat_id)
             return
         log.info("route=chat chat_id=%s", chat_id)
         handle_chat(chat_id, text)
