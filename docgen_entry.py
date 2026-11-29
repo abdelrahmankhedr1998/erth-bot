@@ -293,29 +293,40 @@ def _job_setup(chat_id):
     meta["first_text"] = True
     api = bot.api
     _call = api.call
+    meta['orig'] = lambda cid, t: _call('sendMessage', chat_id=cid, text=t)
 
     def call(method, files=None, **params):
+        import requests
         label = meta.get("label") or ""
-        if label and (method != "sendMessage" or params.get("parse_mode") == "HTML"):
-            label = html.escape(label)
-        try:
-            if method == "sendMessage" and isinstance(params.get("text"), str):
-                if not params["text"].startswith("جاري تجهيز") and not params["text"].startswith("بحلل الملف"):
-                    meta["items"].append({"k": "text", "x": params["text"][:600]})
-                    if label and meta["first_text"]:
-                        params["text"] = "📂 «%s»\n%s" % (label, params["text"])
-                    meta["first_text"] = False
-            elif method in ("sendDocument", "sendVideo", "sendPhoto", "sendVoice", "sendAudio"):
-                nm = ""
-                if files:
-                    for v in files.values():
-                        if isinstance(v, tuple):
-                            nm = str(v[0])
-                meta["items"].append({"k": "file", "n": nm or method[4:].lower()})
-                if label:
-                    params["caption"] = ("📂 «%s»\n%s" % (label, params.get("caption") or "")).strip()
-        except Exception:
-            pass
+        if method == "sendMessage" and isinstance(params.get("text"), str):
+            t = params["text"]
+            if t.startswith("جاري تجهيز") or t.startswith("بحلل الملف"):
+                return {"message_id": 0}
+            meta["items"].append({"k": "text", "x": t[:3500]})
+            return {"message_id": 0}
+        if method in ("sendDocument", "sendVideo", "sendPhoto", "sendVoice", "sendAudio") and files:
+            nm, data, mime = "", b"", ""
+            for v in files.values():
+                if isinstance(v, tuple):
+                    nm = str(v[0]); data = v[1]; mime = v[2] if len(v) > 2 else ""
+            kind = {"sendPhoto": "photo", "sendVideo": "video", "sendVoice": "audio", "sendAudio": "audio"}.get(method, "doc")
+            if kind == "doc" and nm.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                kind = "photo"
+            try:
+                r = requests.post(meta["api"].replace("/job/done", "/job/file"), data=data,
+                                  params={"jid": meta["jid"], "exp": meta["exp"], "tok": meta["tok"], "chat_id": chat_id,
+                                          "n": nm or kind, "kind": kind, "mime": mime or ""},
+                                  headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/octet-stream"}, timeout=120)
+                if r.status_code == 200 and r.json().get("bid"):
+                    meta["items"].append({"k": "file", "n": nm or kind, "kind": kind, "size": len(data), "bid": r.json()["bid"]})
+                    return {"message_id": 0}
+                print("blob upload status %s" % r.status_code, flush=True)
+            except Exception as exc:
+                print("blob upload failed: %s" % exc, flush=True)
+            # fallback: deliver to the Telegram chat
+            if label:
+                params["caption"] = ("📂 «%s»\n%s" % (html.escape(label), params.get("caption") or "")).strip()
+            return _call(method, files=files, **params)
         return _call(method, files=files, **params)
 
     api.call = call
@@ -326,12 +337,22 @@ def _job_finish(meta, chat_id, ok):
     if not meta:
         return
     import requests
+    for _ in range(3):
+        try:
+            r = requests.post(meta["api"], json={"jid": meta["jid"], "exp": meta["exp"], "tok": meta["tok"], "chat_id": chat_id,
+                                                 "ok": ok, "items": meta["items"][:12]},
+                              headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+            if r.status_code == 200:
+                return
+        except Exception as exc:
+            print("job report failed: %s" % exc, flush=True)
+    # fallback: the app could not be told, so put the text results in the Telegram chat
     try:
-        requests.post(meta["api"], json={"jid": meta["jid"], "exp": meta["exp"], "tok": meta["tok"], "chat_id": chat_id,
-                                         "ok": ok, "items": meta["items"][:8]},
-                      headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        for it in meta["items"]:
+            if it.get("k") == "text":
+                meta["orig"](chat_id, it["x"])
     except Exception as exc:
-        print("job report failed: %s" % exc, flush=True)
+        print("fallback send failed: %s" % exc, flush=True)
 
 
 def main() -> None:
