@@ -1023,6 +1023,7 @@ async function handleVoice(env, chatId, st, media) {
 // ----------------------------------------------------------------- docs via GitHub Actions
 
 async function dispatchDocJob(env, chatId, kind, payload) {
+  if (env.__cap) return true;
   const r = await fetch("https://api.github.com/repos/stickerbot-instinct/sticker-bot/actions/workflows/docgen.yml/dispatches", {
     method: "POST",
     headers: { Authorization: `token ${env.GH_PAT}`, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "erth-worker" },
@@ -1355,6 +1356,40 @@ async function handleLink(env, chatId, arg) {
 
 // ----------------------------------------------------------------- menu
 
+const TNAMES = ["محادثة ١", "محادثة ٢", "محادثة ٣", "محادثة ٤", "محادثة ٥", "محادثة ٦", "محادثة ٧", "محادثة ٨"];
+function curName(st) { return st.cur && st.cur !== "main" ? ((st.threads || []).find((t) => t.id === st.cur) || {}).name || "جانبية" : "الأساسية"; }
+function stash(st) {
+  if (!st.cur || st.cur === "main") st.mainHist = st.history || [];
+  else { const t = (st.threads || []).find((x) => x.id === st.cur); if (t) t.h = st.history || []; }
+}
+function loadThread(st, id) {
+  stash(st);
+  if (id === "main") { st.history = st.mainHist || []; st.cur = "main"; }
+  else { const t = (st.threads || []).find((x) => x.id === id); st.history = t ? t.h || [] : []; st.cur = t ? id : "main"; }
+  st.section = null;
+}
+async function startSide(env, chatId, st, name) {
+  st.threads = st.threads || [];
+  if (st.threads.length >= 8) { await sendMsg(env, chatId, "عندك 8 محادثات جانبية، امسح واحدة الأول من /chats."); return; }
+  const id = "t" + Date.now().toString(36).slice(-5);
+  const nm = (name || "").trim().slice(0, 24) || TNAMES.find((n) => !st.threads.some((t) => t.name === n)) || "محادثة";
+  stash(st);
+  st.threads.push({ id, name: nm, h: [] });
+  loadThread(st, id);
+  await putState(env, chatId, st);
+  await sendMsg(env, chatId, `فتحت «${nm}» 🗂 كلامها منفصل تماماً عن باقي المحادثات.\nللتنقل: /chats`, { inline_keyboard: [[{ text: "🗂 كل المحادثات", callback_data: "m:chats" }]] });
+}
+async function endSide(env, chatId, st) { await switchTo(env, chatId, st, "main"); }
+async function switchTo(env, chatId, st, id) {
+  loadThread(st, id); await putState(env, chatId, st);
+  await sendMsg(env, chatId, `إنت دلوقتي في «${curName(st)}» ✅` + ((st.history || []).length ? "\nكملنا من حيث وقفنا." : "\nمحادثة فاضية، ابدأ."));
+}
+async function showChats(env, chatId, st) {
+  const rows = [[{ text: (st.cur === "main" || !st.cur ? "✅ " : "") + "💬 الأساسية", callback_data: "m:sw:main" }]];
+  for (const t of st.threads || []) rows.push([{ text: (st.cur === t.id ? "✅ " : "") + "🗂 " + t.name, callback_data: "m:sw:" + t.id }, { text: "🗑", callback_data: "m:dl:" + t.id }]);
+  rows.push([{ text: "➕ محادثة جديدة", callback_data: "m:side" }, { text: "🧹 مسح الحالية", callback_data: "m:clear" }]);
+  await sendMsg(env, chatId, "محادثاتك (كل واحدة بسياقها المنفصل):", { inline_keyboard: rows });
+}
 function menuKb(env) {
   const B = (t, d) => ({ text: t, callback_data: "m:" + d });
   const rows = [
@@ -1363,6 +1398,7 @@ function menuKb(env) {
     [B("📝 وورد", "docx"), B("🌐 موقع", "site")],
     [B("🎬 فيديو من صورك", "montage"), B("💻 كود", "code")],
     [B("✏️ تعديل صورة", "edit"), B("🎨 ستيكرات", "stickers")],
+    [B("🗂 محادثاتي", "chats"), B("🧹 مسح المحادثة", "clear")],
   ];
   if (env.TAVILY_API_KEY) rows.splice(1, 0, [B("🔍 بحث في النت", "search")]);
   return { inline_keyboard: rows };
@@ -1383,6 +1419,20 @@ async function handleCallback(env, cb) {
   const st = await getState(env, chatId);
   const action = data.slice(2);
   await tg(env, "answerCallbackQuery", { callback_query_id: cbId }).catch(() => {});
+  if (action === "clear") { await sendMsg(env, chatId, "أمسح المحادثة الحالية؟ هنسى الكلام اللي فات بس، لكن المعلومات اللي حفظتها عنك والتذكيرات والمصاريف هتفضل.", { inline_keyboard: [[{ text: "✅ امسح", callback_data: "m:clearyes" }, { text: "إلغاء", callback_data: "m:clearno" }]] }); return; }
+  if (action === "clearyes") { st.history = []; st.summary = ""; st.section = null; await putState(env, chatId, st); await sendMsg(env, chatId, "تمام ✅ مسحت المحادثة. ابدأ من جديد."); return; }
+  if (action === "clearno") { await sendMsg(env, chatId, "تمام، سيبتها زي ما هي."); return; }
+  if (action === "side") { await startSide(env, chatId, st); return; }
+  if (action === "main") { await endSide(env, chatId, st); return; }
+  if (action === "chats") { await showChats(env, chatId, st); return; }
+  if (action.startsWith("sw:")) { await switchTo(env, chatId, st, action.slice(3)); return; }
+  if (action.startsWith("dl:")) {
+    const id = action.slice(3); const t = (st.threads || []).find((x) => x.id === id);
+    if (!t) { await showChats(env, chatId, st); return; }
+    if (st.cur === id) loadThread(st, "main");
+    st.threads = st.threads.filter((x) => x.id !== id); await putState(env, chatId, st);
+    await sendMsg(env, chatId, `مسحت «${t.name}» ✅`); await showChats(env, chatId, st); return;
+  }
   if (action === "menu") {
     st.section = null; await putState(env, chatId, st);
     await sendMsg(env, chatId, MENU_TEXT, menuKb(env));
@@ -1455,6 +1505,7 @@ async function routePlainText(env, chatId, st, text, opts) {
   }
   const section = st.section;
   if (section) { st.section = null; }
+  if (!["edit", "montage", "stickers"].includes(section)) st.section = null;
   switch (section) {
     case "search": await handleSearch(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     case "edit":
@@ -1471,6 +1522,7 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "menu") { await handleCallback(env, { id: "x", data: "m:" + it.arg, message: { chat: { id: chatId } }, from: { id: chatId } }); return null; }
       if (it.kind === "canned") { await sendMsg(env, chatId, it.arg); return null; }
       if (it.kind === "expense") { await handleExpenseText(env, chatId, st, text); return null; }
       if (it.kind === "contract") { await handleContractText(env, chatId, st, text); return null; }
@@ -1578,6 +1630,9 @@ async function handleLinkExplain(env, chatId, st, text) {
 
 function detectIntent(t) {
   const x = t.trim();
+  if (/^(مسح المحادثة|امسح المحادثة|امسح الشات|ابدأ من جديد|نبدأ من جديد)$/.test(x)) return { kind: "menu", arg: "clear" };
+  if (/^(محادثة جانبية|افتح محادثة جانبية|شات جانبي|محادثة جديدة|محادثاتي|المحادثات)$/.test(x)) return { kind: "menu", arg: /محادثاتي|المحادثات/.test(x) ? "chats" : "side" };
+  if (/^(الرجوع للأساسية|ارجع للمحادثة الأساسية|ارجع للاساسية)$/.test(x)) return { kind: "menu", arg: "main" };
   if (x.length < 90 && /(موديل|نموذج|مين (اللي )?(عملك|صنعك|صممك|برمجك|مطورك)|عملتك|شغال بإيه|شغال ازاي|بتشتغل بإيه|انت (gpt|chatgpt|gemini|llama|claude|deepseek|qwen)|openai|nvidia|انفيديا|جوجل|بتستخدم (ai|ذكاء|api)|حدود الاستخدام|كوتا)/i.test(x) && /(انت|إنت|بتاع|عملك|صنعك|شغال|موديل|نموذج|بتستخدم|مطورك|برمجك)/.test(x)) return { kind: "canned", arg: "أنا إرث، مساعدك الشخصي 🙂 اتعملت عشان أساعدك في شغلك وحياتك اليومية. جرب تقولي تحتاج إيه." };
   if (/(سعر|اسعار|أسعار|بكام|كام).{0,25}(الدهب|الذهب|عيار|جنيه دهب|البنزين|السولار|بنزين|سولار)/.test(x) && x.length < 100) return { kind: "canned", arg: "مبقدرش أجيبلك سعر الدهب أو البنزين بشكل لحظي موثوق، وماحبش أديك رقم غلط. الأدق تشوفه من موقع الصاغة/شعبة الذهب أو من أسعار المنتجات البترولية الرسمية. تحب أساعدك في حاجة تانية؟" };
   if (/^(اختبرني|امتحني|اسألني|عايز اختبار)\s*$/.test(x)) return { kind: "canned", arg: "اختبار في إيه؟ قولي الموضوع (مثلاً: «اختبرني في تاريخ مصر القديمة») أو ابعتلي النص اللي بتذاكره بعد كلمة «اختبرني من»." };
@@ -1597,7 +1652,7 @@ function detectIntent(t) {
   const m = x.match(/^(?:ارسم|ارسملي|ارسم لي|ارسمي)\s+(.{4,})/);
   if (m) return { kind: "image", arg: m[1] };
   if (new RegExp("^" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:ملف\\s+)?(?:pdf|PDF|بي دي اف)").test(x)) return { kind: "pdf" };
-  if (new RegExp("^" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:ملف\\s+|جدول\\s+)?(?:اكسل|إكسل|excel|Excel)").test(x)) return { kind: "xlsx" };
+  if (new RegExp("^" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:ملف\\s+|جدول\\s+)?(?:اكسل|إكسل|excel|Excel|شيت|sheet)").test(x)) return { kind: "xlsx" };
   if (new RegExp("^" + ask + "\\S*\\s+(?:لي\\s+|ليا\\s+)?(?:ملف\\s+)?(?:وورد|word|Word)").test(x)) return { kind: "docx" };
   return null;
 }
@@ -1621,6 +1676,8 @@ async function handleMessage(env, msg) {
     if (command !== "/done" && command !== "/clear" && st.section === "stickers" && command !== "/pack" && command !== "/tg") {
       // sticker session survives only /done /clear /pack /tg
     }
+    const EMPTY_SEC = { "/code": "code", "/pdf": "pdf", "/excel": "xlsx", "/xlsx": "xlsx", "/word": "docx", "/docx": "docx", "/site": "site", "/website": "site", "/imagine": "image", "/search": "search" };
+    if (EMPTY_SEC[command] && !argument && !ADMIN_CMDS.includes(command)) { st.section = EMPTY_SEC[command]; await putState(env, chatId, st); await sendMsg(env, chatId, SECTION_PROMPTS[EMPTY_SEC[command]]); return; }
     if (ADMIN_CMDS.includes(command)) {
       if (isOwner(env, chatId)) { await adminCommand(env, chatId, command, argument); return; }
       await sendMsg(env, chatId, UNKNOWN_TEXT); return;
@@ -1639,6 +1696,11 @@ async function handleMessage(env, msg) {
         st.section = null; await putState(env, chatId, st);
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
       case "/search": await handleSearch(env, chatId, st, argument, false); return;
+      case "/clearchat": case "/مسح": await handleCallback(env, { id: "x", data: "m:clear", message: { chat: { id: chatId } }, from: { id: chatId } }); return;
+      case "/side": case "/جانبية": await startSide(env, chatId, st, argument); return;
+      case "/chats": case "/محادثاتي": await showChats(env, chatId, st); return;
+      case "/rename": { const t = (st.threads || []).find((x) => x.id === st.cur); if (!t || !argument) { await sendMsg(env, chatId, t ? "اكتب الاسم: /rename اسم جديد" : "الأساسية مبتتسماش. افتح محادثة جانبية الأول: /side اسم"); return; } t.name = argument.slice(0, 24); await putState(env, chatId, st); await sendMsg(env, chatId, `اتسمت «${t.name}» ✅`); return; }
+      case "/main": case "/اساسية": await endSide(env, chatId, st); return;
       case "/expenses": case "/مصاريفي": await showExpenses(env, chatId, st); return;
       case "/clearexpenses": { st.exp = []; await putState(env, chatId, st); await sendMsg(env, chatId, "مسحت كل المصاريف."); return; }
       case "/memory": case "/ذاكرتي": {
