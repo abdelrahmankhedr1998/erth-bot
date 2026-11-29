@@ -64,6 +64,14 @@ class Doc(FPDF):
         self.cell(0, 8, label, align="C")
 
 
+def clean_md(text) -> str:
+    t = str(text or "")
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", t)
+    t = re.sub(r"__(.+?)__", r"\1", t)
+    t = re.sub(r"^#{1,6}\s*", "", t.strip())
+    return t.replace("**", "").strip()
+
+
 def render_pdf(spec: dict) -> bytes:
     text_all = spec.get("title", "") + " " + " ".join(
         b.get("heading") or b.get("paragraph") or " ".join(b.get("bullets", []))
@@ -74,7 +82,7 @@ def render_pdf(spec: dict) -> bytes:
 
     pdf = Doc(lang)
 
-    title = (spec.get("title") or "").strip()
+    title = clean_md(spec.get("title"))
     if title:
         pdf.set_text_color(*INK)
         pdf.set_font(pdf.base, "B", 19)
@@ -85,19 +93,19 @@ def render_pdf(spec: dict) -> bytes:
         if block.get("heading"):
             pdf.set_text_color(*ACCENT)
             pdf.set_font(pdf.base, "B", 14)
-            pdf.multi_cell(0, 8, block["heading"], align=align, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.multi_cell(0, 8, clean_md(block["heading"]), align=align, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(1)
         elif block.get("paragraph"):
             pdf.set_text_color(*INK)
             pdf.set_font(pdf.base, "", 11.5)
-            pdf.multi_cell(0, 7, block["paragraph"], align=align, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.multi_cell(0, 7, clean_md(block["paragraph"]), align=align, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(2)
         elif block.get("bullets"):
             pdf.set_text_color(*INK)
             pdf.set_font(pdf.base, "", 11.5)
             for item in block["bullets"]:
                 marker = "• " if lang == "en" else "• "
-                pdf.multi_cell(0, 7, marker + item, align=align, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                pdf.multi_cell(0, 7, marker + clean_md(item), align=align, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(2)
 
     return bytes(pdf.output())
