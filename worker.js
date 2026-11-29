@@ -50,24 +50,26 @@ const MODES = { "مصري": "egyptian", "egyptian": "egyptian", "فصحى": "fos
 const OWNER_DEFAULT = "8941247698";
 function isOwner(env, chatId) { return String(chatId) === String(env.OWNER_CHAT_ID || OWNER_DEFAULT); }
 const WELCOME_NEW =
-  "أهلاً بيك! أنا إرث 👋\nمساعدك الشخصي بالمصري، ببساطة بتكلمني وأنا أنفذ.\n\n" +
-  "أقدر:\n" +
-  "💬 أرد على أي سؤال وأفتكر كلامنا\n" +
-  "🖼 أرسم صورة من وصفك\n" +
-  "📷 أوصفلك أي صورة تبعتها\n" +
-  "🎤 أسمع الفويس وأرد بصوتي\n" +
-  "🔍 أدور في النت وأجيبلك الأحدث\n" +
-  "📄 أجهزلك PDF وإكسل ووورد\n" +
-  "🌐 أعمل موقع وأديك لينكه\n" +
-  "🎬 أعمل فيديو من صورك\n" +
-  "💻 أكتب كود وأشغله\n\n" +
-  "اختار حاجة من تحت أو اكتبلي على طول:";
-const WELCOME = "أهلاً بيك تاني 👋 اكتبلي أي حاجة أو اختار من القائمة:";
+  "أهلاً بيك، أنا إرث 👋\nمساعدك الشخصي بالمصري. بتكلمني زي ما بتكلم حد، وأنا أنفذ.\n\n" +
+  "🗓 فكرني بعد ساعة أكلم أحمد\n" +
+  "🌅 ابعتلي ملخص كل يوم الساعة 7 الصبح\n" +
+  "🧾 صرفت 150 على غدا (وأحسبلك مصاريف الشهر)\n" +
+  "📷 ابعت فاتورة أو عقد أو رسالة وأشرحهالك\n" +
+  "📑 راجعلي العقد ده وأقولك البنود الخطيرة\n" +
+  "↪️ حوّللي أي رسالة وأجهزلك الرد\n" +
+  "🎓 اختبرني في أي موضوع\n" +
+  "🎤 ابعت فويس وأرد بصوتي\n" +
+  "🖼 صور، PDF، إكسل، ووورد، مواقع، فيديو وكود\n\n" +
+  "اكتبلي على طول، أو اختار من تحت 👇";
+const WELCOME = "أهلاً بيك تاني 👋 اكتبلي اللي محتاجه، أو اختار من هنا 👇";
 const HELP_TEXT =
   "إزاي تستخدمني:\n\n" +
   "• اكتب أي سؤال أو كلام وهرد عليك\n" +
   "• ابعت صورة وأنا أوصفها (أو اكتب سؤالك في التعليق)\n" +
-  "• ابعت فويس وأرد عليك بصوتي\n\n" +
+  "• ابعت فويس وأرد عليك بصوتي\n" +
+  "• ابعت فاتورة أو عقد أو رسالة، أو حوّلها، وأشرحلك وأجهزلك الرد\n" +
+  "• صرفت 150 على غدا  وبعدها /expenses لمصاريف الشهر\n" +
+  "• اختبرني في أي موضوع  لاختبار من 5 أسئلة\n\n" +
   "أوامر سريعة:\n" +
   "/imagine وصف الصورة\n" +
   "/edit  تعديل صورة (ابعتها ومعاها المطلوب)\n" +
@@ -82,7 +84,7 @@ const HELP_TEXT =
   "/mode مصري أو فصحى\n" +
   "/new  محادثة جديدة\n" +
   "/menu  القائمة";
-const MENU_TEXT = "اختار قسم:";
+const MENU_TEXT = "تحب نعمل إيه؟";
 const AGAIN_TEXT = "عايز حاجة تانية؟";
 const ERROR_TEXT = "حصلت مشكلة صغيرة عندي، جرب تاني كمان شوية 🙏";
 const BUSY_TEXT = "الخدمة زحمة دلوقتي، جرب تاني بعد دقيقة 🙏";
@@ -109,6 +111,7 @@ const ANSWER_PROMPT =
 // ----------------------------------------------------------------- telegram
 
 async function tg(env, method, body) {
+  if (method === "sendMessage" && !body.link_preview_options) body = { ...body, link_preview_options: { is_disabled: true } };
   if (env.__cap) { env.__cap.push({ method, body }); return { ok: true, result: { message_id: 1 } }; }
   const r = await fetch(`${TG}${env.BOT_TOKEN}/${method}`, {
     method: "POST",
@@ -116,6 +119,8 @@ async function tg(env, method, body) {
     body: JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({}));
+  if (env.__rec && j.ok && j.result && j.result.message_id) env.__rec.push(j.result.message_id);
+  if (!j.ok && env.__rec) env.__rec.push("ERR " + method + " " + JSON.stringify(j).slice(0, 200));
   if (!j.ok) console.log(`tg ${method} failed: ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
   return j;
 }
@@ -137,8 +142,18 @@ async function sendLong(env, chatId, text, kb) {
   }
   chunks.push(rest);
   for (let i = 0; i < chunks.length; i++) {
-    await sendMsg(env, chatId, chunks[i], i === chunks.length - 1 ? kb : undefined);
+    const k = i === chunks.length - 1 ? kb : undefined;
+    const html = prettyHtml(chunks[i]);
+    const body = { chat_id: chatId, text: html, parse_mode: "HTML" };
+    if (k) body.reply_markup = k;
+    const r = await tg(env, "sendMessage", body);
+    if (!r || r.ok === false) await sendMsg(env, chatId, plainText(chunks[i]), k);
   }
+}
+function plainText(t) { return t.replace(/\*\*(.+?)\*\*/gs, "$1").replace(/^#{1,6}\s*/gm, "").replace(/^\s*[*-]\s+/gm, "• ").replace(/\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\n/g, ""); }
+function prettyHtml(t) {
+  const esc = (x) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return esc(plainText(t.replace(/\*\*(.+?)\*\*/gs, "\u0001$1\u0002").replace(/^#{1,6}\s*(.+)$/gm, "\u0001$1\u0002"))).replace(/\u0001/g, "<b>").replace(/\u0002/g, "</b>");
 }
 
 function typing(env, chatId, action = "typing") {
@@ -209,7 +224,7 @@ export class ChatDO {
     if (times.length) await this.s.storage.setAlarm(Math.min(...times)); else await this.s.storage.deleteAlarm();
   }
   async alarm() {
-    const send = async (chat, text) => { try { await fetch(`${TG}${this.env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chat, text }) }); return true; } catch { return false; } };
+    const send = async (chat, text) => { try { const r = await fetch(`${TG}${this.env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chat, text }) }); const j = await r.json().catch(() => ({})); if (j.ok && j.result) { const l = (await this.s.storage.get("sent")) || []; l.push(j.result.message_id); await this.s.storage.put("sent", l.slice(-20)); } return !!j.ok; } catch { return false; } };
     const list = (await this.s.storage.get("rem")) || [];
     const now = Date.now();
     const due = list.filter((r) => r.at <= now + 5000), rest = list.filter((r) => r.at > now + 5000);
@@ -244,6 +259,7 @@ export class ChatDO {
     if (p === "/brief/get") return Response.json((await this.s.storage.get("brief")) || null);
     if (p === "/remind/list") return Response.json((await this.s.storage.get("rem")) || []);
     if (p === "/remind/clear") { await this.s.storage.put("rem", []); await this.nextAlarm(); return new Response("ok"); }
+    if (p === "/sent/pop") { const l = (await this.s.storage.get("sent")) || []; await this.s.storage.put("sent", []); return Response.json(l); }
     if (p === "/del") { await this.s.storage.deleteAll(); return new Response("ok"); }
     if (p === "/acquire") {
       const token = crypto.randomUUID();
@@ -490,6 +506,7 @@ function systemFor(st) {
   let s = SYSTEM_PROMPTS[st.mode] || SYSTEM_PROMPTS[DEFAULT_MODE];
   if (st.facts && st.facts.length) s += "\n\nحاجات عارفها عنه (استخدمها بشكل طبيعي لما تفيد، من غير ما تعدّدها ليه):\n" + st.facts.map((f) => "- " + f).join("\n");
   if (st.summary) s += "\n\nاللي فاكره عنه من قبل كده: " + st.summary;
+  s += "\n\nقاعدة ثابتة: اسمك إرث وبس. متذكرش أبداً اسم أي موديل أو شركة أو مزود تقني ورا النظام ولا حدود استخدام، ولو اتسألت قول إنك إرث مساعده الشخصي. ومتذكرش أسعار دهب أو بنزين لأنك مش عندك مصدر لحظي موثوق ليها.";
   return s;
 }
 
@@ -594,9 +611,7 @@ async function handleSearch(env, chatId, st, query, fromMenu) {
   } catch {
     answer = "لقيت ده:\n" + results.slice(0, 3).map((r) => `• ${r.title}`).join("\n");
   }
-  const sources = "\n\nالمصادر:\n" + results.slice(0, 3).map((r) => `• ${r.title.slice(0, 60)}\n${r.url}`).join("\n");
-  await sendLong(env, chatId, answer.trim() + sources);
-  if (fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("search"));
+  await sendLong(env, chatId, answer.trim().replace(/\n*(المصادر|Sources)\s*:[\s\S]*$/i, "").replace(/https?:\/\/\S+/g, "").trim());
 }
 
 // ----------------------------------------------------------------- imagine / vision
@@ -677,7 +692,6 @@ async function handleImagine(env, chatId, st, prompt, fromMenu) {
     } catch (e) { console.log("imagine cf: " + e.message); }
   }
   if (!ok) await sendMsg(env, chatId, "الصور زحمة دلوقتي، جرب بعد دقيقة 🙏");
-  else if (fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("image"));
 }
 
 async function handleEdit(env, chatId, st, fileId, instruction) {
@@ -695,7 +709,6 @@ async function handleEdit(env, chatId, st, fileId, instruction) {
     try { out = await cfImageRun(env, "@cf/black-forest-labs/flux-2-klein-9b", form); }
     catch (e) { console.log("edit 9b: " + e.message); out = await cfImageRun(env, "@cf/black-forest-labs/flux-2-klein-4b", form); }
     if (!(await sendPhotoBytes(env, chatId, out))) throw new Error("send failed");
-    await sendMsg(env, chatId, AGAIN_TEXT, againKb("edit"));
   } catch (e) {
     console.log("edit: " + e.message);
     await sendMsg(env, chatId, "معرفتش أعدّل الصورة دلوقتي، جرب تاني بعد شوية 🙏");
@@ -784,14 +797,35 @@ async function handleReplyDraft(env, chatId, st, text) {
   const out = await complete(env, [{ role: "system", content: "انت إرث، مساعد شخصي مصري. المستخدم حوّلك رسالة وصلتله. اعمل: السطر الأول «الرسالة بتقول:» وبعدها معناها بالعامية المصرية في جملة أو اتنين (لو الرسالة أصلاً بالعربي المصري لخصها بس). بعدين «ردّ مقترح:» وبعده رد جاهز ينسخه ويبعته، بنفس لغة الرسالة الأصلية (ولو عربي فبعامية مهذبة)، قصير ومهذب. لو الرد الإنجليزي/الأجنبي، اكتب تحته سطر «بالمصري:» بمعناه. لو الرسالة فيها سؤال محتاج قرار من المستخدم (موافقة، فلوس، ميعاد)، خلي الرد محايد ومتلتزمش بحاجة بالنيابة عنه، ونبهه في سطر لو لازم. من غير مقدمات." }, { role: "user", content: text.slice(0, 3000) }], { maxTokens: 700 });
   await sendLong(env, chatId, out);
 }
+async function wikiText(topic) {
+  for (const lang of /[a-z]/i.test(topic) ? ["en", "ar"] : ["ar"]) {
+    try {
+      const u = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(topic)}&gsrlimit=1&prop=extracts&explaintext=1&exchars=4500&redirects=1`;
+      const r = await fetch(u, { headers: { "User-Agent": "ErthBot/1.0" }, signal: AbortSignal.timeout(8000) });
+      const j = await r.json();
+      const p = Object.values(j?.query?.pages || {})[0];
+      if (globalThis.__dbg) globalThis.__dbg.push(lang + ":" + r.status + ":" + (p ? p.title + ":" + (p.extract || "").length : "nopage"));
+      if (p && p.extract && p.extract.length > 400) { if (globalThis.__dbg) globalThis.__dbg.push(p.title); return p.extract; }
+    } catch (e) { console.log("wiki: " + e.message); if (globalThis.__dbg) globalThis.__dbg.push(lang + " ERR " + e.message); }
+  }
+  return "";
+}
 async function handleQuiz(env, chatId, st, topic) {
   await typing(env, chatId);
-  let qs = null;
-  try {
-    const out = await complete(env, [{ role: "system", content: 'اعمل 5 أسئلة اختيار من متعدد بالعربي (أو بلغة المادة لو إنجليزي) من الموضوع أو النص اللي هيتبعتلك. اعتمد على النص لو موجود ومتخترعش معلومات غلط. رد JSON array بس: [{"q":"السؤال (أقل من 250 حرف)","o":["اختيار","اختيار","اختيار","اختيار"],"a":رقم الإجابة الصح من 0 لـ 3,"e":"تفسير قصير أقل من 180 حرف"}]. كل اختيار أقل من 90 حرف.' }, { role: "user", content: topic.slice(0, 6000) }], { maxTokens: 1800 });
-    qs = jsonIn(out);
-  } catch (e) { console.log("quiz: " + e.message); }
-  qs = Array.isArray(qs) ? qs.filter((x) => x && x.q && Array.isArray(x.o) && x.o.length >= 2 && x.o.length <= 4 && Number.isInteger(x.a) && x.a >= 0 && x.a < x.o.length).slice(0, 5) : [];
+  if (topic.length < 150) { globalThis.__dbg = []; const w = await wikiText(topic); if (env.__cap) env.__cap.push({ method: "DBG", body: { text: "WIKI " + JSON.stringify(globalThis.__dbg) + " q=" + topic } }); if (w) topic = `الموضوع: ${topic}\nالنص (اعتمد عليه بس):\n${w}`; }
+  let qs = [];
+  const sys = 'اعمل 5 أسئلة اختيار من متعدد بالعربي (أو بلغة المادة لو إنجليزي) من الموضوع أو النص اللي هيتبعتلك. اعتمد على النص لو موجود ومتخترعش معلومات غلط. لازم 5 أسئلة بالظبط، كل سؤال له 4 اختيارات بالظبط. رد JSON array بس: [{"q":"السؤال (أقل من 250 حرف)","o":["اختيار","اختيار","اختيار","اختيار"],"a":رقم الإجابة الصح من 0 لـ 3,"e":"تفسير قصير أقل من 180 حرف"}]. كل اختيار أقل من 90 حرف.';
+  for (let k = 0; k < 3 && qs.length < 4; k++) {
+    try {
+      const out = await complete(env, [{ role: "system", content: sys }, { role: "user", content: topic.slice(0, 6000) }], { maxTokens: 2200 });
+      if (env.__cap) env.__cap.push({ method: "DBG", body: { text: out.slice(0, 400) } });
+      let a = jsonIn(out);
+      if (!Array.isArray(a)) a = (out.match(/\{[^{}]*\[[^\]]*\][^{}]*\}/g) || []).map((z) => { try { return JSON.parse(z); } catch { return null; } }).filter(Boolean);
+      if (!a.length) { console.log("quiz parse fail"); continue; }
+      a = a.map((x) => x && { ...x, o: Array.isArray(x.o) ? x.o.slice(0, 4) : null, a: Number(x.a) }).filter((x) => x && x.q && x.o && x.o.length >= 2 && Number.isInteger(x.a) && x.a >= 0 && x.a < x.o.length).slice(0, 5);
+      if (a.length > qs.length) qs = a;
+    } catch (e) { console.log("quiz: " + e.message); }
+  }
   if (!qs.length) { await sendMsg(env, chatId, "معرفتش أطلع أسئلة من ده. قولي الموضوع بشكل أوضح أو ابعت النص اللي بتذاكره."); return; }
   await sendMsg(env, chatId, `جاهز؟ ${qs.length} أسئلة، اختار الإجابة وهتعرف صح ولا غلط على طول 👇`);
   for (const x of qs) {
@@ -959,7 +993,8 @@ async function sendAudioBytes(env, chatId, audio, caption) {
   if (env.__cap) { let bin = ""; for (const b of audio.bytes) bin += String.fromCharCode(b); env.__cap.push({ method: "sendAudio", body: { caption }, audio: btoa(bin) }); return true; }
   const fd = new FormData();
   fd.append("chat_id", String(chatId));
-  fd.append("title", "إرث 🎤");
+  fd.append("title", "رد من إرث");
+  fd.append("performer", "إرث");
   if (caption) fd.append("caption", caption.slice(0, 1000));
   fd.append("audio", new Blob([audio.bytes], { type: audio.mime }), "voice.wav");
   const r = await fetch(`${TG}${env.BOT_TOKEN}/sendAudio`, { method: "POST", body: fd });
@@ -1017,7 +1052,6 @@ async function handleDocument(env, chatId, st, kind, request, fromMenu) {
   const ok = await dispatchDocJob(env, chatId, kind, request);
   const ack = await sendMsg(env, chatId, ok ? "جاري تجهيز الملف… ⏳ هيوصلك هنا خلال دقيقة." : ERROR_TEXT);
   if (ok) await noteAck(env, chatId, ack);
-  if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb(kind));
 }
 
 // ----------------------------------------------------------------- stickers
@@ -1209,7 +1243,6 @@ async function handleSite(env, chatId, st, request, fromMenu) {
     await env.BOT_STATE.put(key, JSON.stringify(list.slice(-20)));
   } catch (e) {}
   await sendMsg(env, chatId, `الموقع جاهز: ${SITE_BASE}/s/${slug}`);
-  if (fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("site"));
 }
 
 async function handleMontageMedia(env, chatId, st, fileId) {
@@ -1270,7 +1303,6 @@ async function handleCode(env, chatId, st, request, fromMenu) {
   const ok = await dispatchDocJob(env, chatId, "run", JSON.stringify({ code, request: request.slice(0, 200) }));
   const ack = await sendMsg(env, chatId, ok ? "بشغله وأبعتلك النتيجة… ⏳" : ERROR_TEXT);
   if (ok) await noteAck(env, chatId, ack);
-  if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("code"));
 }
 
 function fakeBridge(env, b) {
@@ -1376,6 +1408,15 @@ function cairoNow() {
   return new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", dateStyle: "full", timeStyle: "short" }).format(new Date());
 }
 
+function whenText(at) {
+  const f = (o, d) => new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", ...o }).format(d);
+  const d = new Date(at);
+  const day = (x) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(x);
+  const diff = Math.round((new Date(day(d)) - new Date(day(new Date()))) / 86400e3);
+  const tm = f({ hour: "numeric", minute: "2-digit", hour12: true }, d);
+  const dn = diff <= 0 ? "النهاردة" : diff === 1 ? "بكرة" : "يوم " + f({ weekday: "long", day: "numeric", month: "long" }, d);
+  return `${dn} الساعة ${tm}`;
+}
 async function handleReminder(env, chatId, text) {
   let j;
   try {
@@ -1390,8 +1431,7 @@ async function handleReminder(env, chatId, text) {
   const at = Date.now() + m * 60000;
   const r = await chatStub(env, chatId).fetch("https://do/remind/add", { method: "POST", body: JSON.stringify({ at, chat: chatId, text: String(j.text).slice(0, 300) }) }).then((x) => x.json()).catch(() => ({ error: "x" }));
   if (r.error) { await sendMsg(env, chatId, r.error === "full" ? "عندك 20 تذكير شغالين، استنى لما بعضهم يخلص." : ERROR_TEXT); return; }
-  const when = new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", weekday: "long", hour: "numeric", minute: "2-digit" }).format(new Date(at));
-  await sendMsg(env, chatId, `تمام ✅ هفكرك ${when}: ${j.text}`);
+  await sendMsg(env, chatId, `تمام ✅ هفكرك ${whenText(at)}: ${j.text}`);
 }
 
 async function llmToken(env, exp) {
@@ -1431,6 +1471,7 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "canned") { await sendMsg(env, chatId, it.arg); return null; }
       if (it.kind === "expense") { await handleExpenseText(env, chatId, st, text); return null; }
       if (it.kind === "contract") { await handleContractText(env, chatId, st, text); return null; }
       if (it.kind === "reply") { await handleReplyDraft(env, chatId, st, text.replace(/^(ردلي على|رد على ده|اكتبلي رد على|ترجم وردلي)\s*[:：]?\s*/, "")); return null; }
@@ -1537,6 +1578,9 @@ async function handleLinkExplain(env, chatId, st, text) {
 
 function detectIntent(t) {
   const x = t.trim();
+  if (x.length < 90 && /(موديل|نموذج|مين (اللي )?(عملك|صنعك|صممك|برمجك|مطورك)|عملتك|شغال بإيه|شغال ازاي|بتشتغل بإيه|انت (gpt|chatgpt|gemini|llama|claude|deepseek|qwen)|openai|nvidia|انفيديا|جوجل|بتستخدم (ai|ذكاء|api)|حدود الاستخدام|كوتا)/i.test(x) && /(انت|إنت|بتاع|عملك|صنعك|شغال|موديل|نموذج|بتستخدم|مطورك|برمجك)/.test(x)) return { kind: "canned", arg: "أنا إرث، مساعدك الشخصي 🙂 اتعملت عشان أساعدك في شغلك وحياتك اليومية. جرب تقولي تحتاج إيه." };
+  if (/(سعر|اسعار|أسعار|بكام|كام).{0,25}(الدهب|الذهب|عيار|جنيه دهب|البنزين|السولار|بنزين|سولار)/.test(x) && x.length < 100) return { kind: "canned", arg: "مبقدرش أجيبلك سعر الدهب أو البنزين بشكل لحظي موثوق، وماحبش أديك رقم غلط. الأدق تشوفه من موقع الصاغة/شعبة الذهب أو من أسعار المنتجات البترولية الرسمية. تحب أساعدك في حاجة تانية؟" };
+  if (/^(اختبرني|امتحني|اسألني|عايز اختبار)\s*$/.test(x)) return { kind: "canned", arg: "اختبار في إيه؟ قولي الموضوع (مثلاً: «اختبرني في تاريخ مصر القديمة») أو ابعتلي النص اللي بتذاكره بعد كلمة «اختبرني من»." };
   if (/(راجع|راجعلي|حلل|حللي|شوفلي|اقرالي)/.test(x.slice(0, 40)) && /(عقد|بنود|إيجار|ايجار)/.test(x) && x.length > 200) return { kind: "contract" };
   if (/^(ردلي على|رد على ده|اكتبلي رد على|ترجم وردلي)/.test(x) && x.length > 20) return { kind: "reply" };
   if (/^(اختبرني|امتحني|اسألني|عايز اختبار)\s*(في|عن|من)?\s*\S/.test(x)) return { kind: "quiz" };
@@ -1621,7 +1665,7 @@ async function handleMessage(env, msg) {
       }
       case "/reminders": case "/تذكيراتي": {
         const l = await chatStub(env, chatId).fetch("https://do/remind/list").then((x) => x.json()).catch(() => []);
-        const f = (t) => new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", weekday: "long", hour: "numeric", minute: "2-digit" }).format(new Date(t));
+        const f = whenText;
         await sendMsg(env, chatId, l.length ? "تذكيراتك:\n" + l.sort((a, b) => a.at - b.at).map((r) => `• ${f(r.at)}: ${r.text}`).join("\n") + "\n\nلإلغاء الكل: /clearreminders" : "مفيش تذكيرات شغالة. قولي «فكرني بعد ساعة ...» وأنا أفكرك.");
         return;
       }
@@ -1962,6 +2006,24 @@ export default {
     if (url.pathname === "/do/brief" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/brief/get").then((r) => r.json());
       return Response.json({ brief: b, next_cairo: b ? new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date(b.next)) : null, now_cairo: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date()) });
+    }
+    if (url.pathname === "/qa/real" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const b = await request.json().catch(() => ({}));
+      const cid = b.chat_id;
+      const snap = await getState(env, cid);
+      const snapJ = JSON.stringify(snap);
+      const rec = [];
+      if (b.del) { for (const id of b.del) await tg(env, "deleteMessage", { chat_id: cid, message_id: id }); return Response.json({ deleted: b.del }); }
+      const renv = new Proxy(env, { get(t, p) { return p === "__rec" ? rec : t[p]; } });
+      const out = [];
+      try {
+        if (b.collect) { const l = await chatStub(env, cid).fetch("https://do/sent/pop").then((x) => x.json()); rec.push(...l); }
+        for (const t of b.texts || []) { await handleMessage(renv, { chat: { id: cid }, text: t, ...(b.extra || {}) }); out.push(t.slice(0, 30)); }
+      } catch (e) { out.push("ERR " + e.message); }
+      if (!b.keepmsgs) for (const id of rec) if (typeof id === "number") await tg(env, "deleteMessage", { chat_id: cid, message_id: id });
+      if (!b.keep) await putState(env, cid, JSON.parse(snapJ));
+      const remL = await chatStub(env, cid).fetch("https://do/remind/list").then((x) => x.json()).catch(() => null);
+      return Response.json({ rem: remL, now: Date.now(), ran: out, ids: b.keepmsgs ? rec : rec.length, kept: !!b.keep });
     }
     if (url.pathname === "/dry/msg" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await request.json().catch(() => ({}));
