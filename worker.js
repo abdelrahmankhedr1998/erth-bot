@@ -2275,6 +2275,10 @@ export default {
       return Response.json(out);
     }
     if (url.pathname === "/do/cv" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) return Response.json(await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/cv/index").then((r) => r.json()));
+    if (url.pathname === "/qa/briefoff" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/brief/set", { method: "POST", body: JSON.stringify({ off: true }) });
+      return Response.json({ ok: true });
+    }
     if (url.pathname === "/do/brief" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/brief/get").then((r) => r.json());
       return Response.json({ brief: b, next_cairo: b ? new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date(b.next)) : null, now_cairo: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date()) });
