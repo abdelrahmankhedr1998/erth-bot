@@ -702,6 +702,24 @@ async function handleEdit(env, chatId, st, fileId, instruction) {
   }
 }
 
+const VISION_DOC_SYS = "انت إرث. المستخدم بعتلك صورة (ممكن تكون فاتورة أو عقد أو إشعار أو رسالة أو شاشة). اقرا كل اللي مكتوب فيها بدقة، واشرحها بالعامية المصرية باختصار ووضوح: إيه هي، وإيه أهم الأرقام والمبالغ والتواريخ والمواعيد، وإيه المطلوب منه ومتى. لو فيه غرامات أو شروط خطيرة أو حاجة تستاهل ينتبه ليها، نبّهه في سطر منفصل بعنوان «انتبه». متخترعش أي رقم أو كلمة مش مكتوبة في الصورة، ولو جزء مش واضح قول كده. من غير مقدمات ولا قوائم طويلة.";
+
+async function geminiVision(env, model, b64, system, prompt) {
+  const r = await fetch(`${GEMINI_BASE}/${model}:generateContent?key=${env.GEMINI_API_KEY}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ inline_data: { mime_type: "image/jpeg", data: b64 } }, { text: prompt }] }],
+      generationConfig: { maxOutputTokens: 3000, temperature: 0.3 },
+    }),
+  });
+  if (!r.ok) throw new Error(`vision ${model} ${r.status}`);
+  const j = await r.json();
+  const t = (j?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
+  if (!t) throw new Error("vision empty");
+  return t;
+}
+
 async function handleVision(env, chatId, st, photo, caption) {
   await typing(env, chatId);
   const bytes = await tgFileBytes(env, photo.file_id);
@@ -709,16 +727,21 @@ async function handleVision(env, chatId, st, photo, caption) {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   const b64 = btoa(bin);
-  const messages = [
-    { role: "system", content: systemFor(st) },
-    { role: "user", content: [
-      { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } },
-      { type: "text", text: caption || "وصفلي الصورة دي" },
-    ]},
-  ];
-  let reply;
-  try { reply = await orChat(env, messages, VISION_MODELS); }
-  catch { reply = await complete(env, [{ role: "system", content: systemFor(st) }, { role: "user", content: caption || "وصفلي الصورة اللي بعتها (مش قادر أشوفها دلوقتي)" }]); }
+  const docMode = !caption || /(اشرح|لخص|فاتور|عقد|ايه ده|إيه ده|يعني ايه|يعني إيه|مكتوب|اقرا|اقرأ|ترجم|مطلوب)/.test(caption);
+  const prompt = caption || "اشرحلي الصورة دي";
+  const system = (docMode ? VISION_DOC_SYS : systemFor(st)) + "\nالتاريخ النهاردة: " + cairoNow();
+  let reply = null;
+  if (env.GEMINI_API_KEY) {
+    for (const m of ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]) {
+      try { reply = await geminiVision(env, m, b64, system, prompt); break; } catch (e) { console.log("vision: " + e.message); }
+    }
+  }
+  if (!reply) {
+    try {
+      reply = await orChat(env, [{ role: "system", content: system }, { role: "user", content: [{ type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } }, { type: "text", text: prompt }] }], VISION_MODELS);
+    } catch (e) { console.log("vision or: " + e.message); }
+  }
+  if (!reply) { await sendMsg(env, chatId, "مش قادر أقرا الصورة دلوقتي، جرب كمان شوية 🙏"); return; }
   st.history.push({ role: "user", content: `[صورة] ${caption || ""}` }, { role: "assistant", content: reply });
   await putState(env, chatId, st);
   await sendLong(env, chatId, reply);
@@ -1329,6 +1352,7 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "link") { await handleLinkExplain(env, chatId, st, text); return null; }
       if (it.kind === "remember") {
         const before = (st.facts || []).length;
         await extractFact(env, st, text);
@@ -1407,8 +1431,30 @@ function parseBriefTime(t) {
   return { h, m: mi };
 }
 
+async function handleLinkExplain(env, chatId, st, text) {
+  const url = text.match(/https?:\/\/[^\s]+/)[0].replace(/[)\].,،]+$/, "");
+  await typing(env, chatId);
+  let page = await jinaFetch(url);
+  if (!page || page.length < 200) {
+    try {
+      const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; ErthBot)" }, signal: AbortSignal.timeout(12000) });
+      if (r.ok) page = (await r.text()).replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 6000);
+    } catch (e) { console.log("link direct: " + e.message); }
+  }
+  if (!page || page.length < 200) { await sendMsg(env, chatId, "مقدرتش أفتح اللينك ده دلوقتي. ابعتلي النص نفسه وأنا ألخصه 🙏"); return; }
+  const ask = text.replace(url, "").trim() || "لخصلي الصفحة دي";
+  const reply = await complete(env, [
+    { role: "system", content: "انت إرث. المستخدم بعتلك لينك وده محتوى الصفحة. جاوبه بالعامية المصرية باختصار ووضوح، اللي في الصفحة بس، وبدون اختراع. لو الصفحة فيها أرقام أو مواعيد أو شروط مهمة اذكرها. لو الصفحة مش فيها اللي بيسأل عنه قول كده." },
+    { role: "user", content: `طلبه: ${ask}\n\nمحتوى الصفحة:\n${page}` },
+  ], { maxTokens: 900 });
+  st.history.push({ role: "user", content: text.slice(0, 300) }, { role: "assistant", content: reply });
+  await putState(env, chatId, st);
+  await sendLong(env, chatId, reply);
+}
+
 function detectIntent(t) {
   const x = t.trim();
+  if (/https?:\/\/\S+/.test(x) && (x.replace(/https?:\/\/\S+/g, "").trim().length < 25 || /(لخص|اشرح|ملخص|ايه ده|إيه ده|يعني ايه|قولي)/.test(x)) && !/(\.(png|jpe?g|gif|mp4|pdf|zip)(\?|$))/i.test(x)) return { kind: "link" };
   if (/(ابعتلي|ابعت لي|عايز|عاوز|فعل)/.test(x) && /(ملخص|brief)/.test(x) && /(كل يوم|يوميا|يومياً|كل صباح)/.test(x) && x.length < 150) return { kind: "brief" };
   if (/^افتكر\s*(إن|ان|أن)\s/.test(x) && x.length < 300) return { kind: "remember" };
   const lk = liveKind(x);
