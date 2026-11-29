@@ -73,6 +73,7 @@ const HELP_TEXT =
   "/edit  تعديل صورة (ابعتها ومعاها المطلوب)\n" +
   "فكرني بعد ساعة أعمل كذا  (تذكيرات، وبشوفها بـ /reminders)\n" +
   "/brief 8 الصبح  ملخص يومي: الجو والصلاة وتذكيراتك\n" +
+  "/memory  اللي فاكره عنك (وتمسحه بـ /forget)\n" +
   "/search موضوع البحث\n" +
   "/pdf  /excel  /word  موضوع الملف\n" +
   "/site وصف الموقع\n" +
@@ -430,9 +431,11 @@ function withDate(messages) {
   const d = new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", dateStyle: "full", timeStyle: "short" }).format(now);
   const e = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "full", timeStyle: "short" }).format(now);
   const note = `التاريخ والوقت دلوقتي في القاهرة: ${d} (${e}). ده التاريخ الحقيقي النهاردة، اعتمد عليه، ومتفترضش إن النهاردة هو تاريخ آخر معلومات عندك.`;
+  const days = []; for (let k = 0; k < 8; k++) { const dt = new Date(now.getTime() + k * 86400e3); days.push((k === 0 ? "النهاردة" : k === 1 ? "بكرة" : "") + " " + new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", weekday: "long", day: "numeric", month: "long" }).format(dt)); }
+  const note2 = "\nجدول الأيام الجاية (استخدمه لأي يوم أو تاريخ، متحسبوش بنفسك): " + days.map((x) => x.trim()).join(" | ");
   const out = messages.map((m) => ({ ...m }));
   const i = out.findIndex((m) => m.role === "system");
-  if (i >= 0) out[i].content += "\n\n" + note; else out.unshift({ role: "system", content: note });
+  if (i >= 0) out[i].content += "\n\n" + note + note2; else out.unshift({ role: "system", content: note + note2 });
   return out;
 }
 
@@ -485,6 +488,7 @@ async function complete(env, messages, opts = {}) {
 
 function systemFor(st) {
   let s = SYSTEM_PROMPTS[st.mode] || SYSTEM_PROMPTS[DEFAULT_MODE];
+  if (st.facts && st.facts.length) s += "\n\nحاجات عارفها عنه (استخدمها بشكل طبيعي لما تفيد، من غير ما تعدّدها ليه):\n" + st.facts.map((f) => "- " + f).join("\n");
   if (st.summary) s += "\n\nاللي فاكره عنه من قبل كده: " + st.summary;
   return s;
 }
@@ -501,6 +505,23 @@ async function freshContext(env, text) {
   } catch (e) { console.log("fresh: " + e.message); return ""; }
 }
 
+const FACT_RE = /(اسمي|انا اسمي|أنا اسمي|بشتغل|شغلي|ساكن|بسكن|عندي (مقابلة|امتحان|ميعاد|موعد|اجتماع|سفر|فرح|عيد)|عيد ميلادي|جوزي|مراتي|خطيبي|خطيبتي|ابني|بنتي|اخويا|أخويا|اختي|أختي|بحب|مبحبش|بكره|عندي (حساسية|سكر|ضغط)|بدرس|في كلية|مسافر|بذاكر|افتكر ان|افتكر إن|افتكر أن)/;
+
+async function extractFact(env, st, userText) {
+  try {
+    const out = await Promise.race([
+      complete(env, [{ role: "user", content: `رسالة من المستخدم: "${userText.slice(0, 400)}"\nلو فيها معلومة شخصية ثابتة أو مهمة تتفتكر عنه (اسمه، شغله، مكانه، ناس في حياته، تفضيلاته، موعد قادم)، اكتبها في جملة قصيرة جدًا بالعامية بضمير الغايب (مثال: "اسمه أحمد وبيشتغل مهندس"). لو مفيش، اكتب: لا. اكتب الجملة بس.` }], { maxTokens: 80 }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 7000)),
+    ]);
+    const f = out.trim().replace(/^["'\-•\s]+|["']+$/g, "");
+    if (!f || f.startsWith("لا") && f.length < 4 || f.length < 6 || f.length > 140) return;
+    st.facts = st.facts || [];
+    if (st.facts.some((x) => x === f)) return;
+    st.facts.push(f);
+    st.facts = st.facts.slice(-30);
+  } catch (e) { console.log("fact: " + e.message); }
+}
+
 async function chatReply(env, chatId, st, userText, opts) {
   const fresh = await freshContext(env, userText);
   try { st.history = (await getState(env, chatId)).history || st.history; } catch {}
@@ -509,6 +530,8 @@ async function chatReply(env, chatId, st, userText, opts) {
   const messages = [{ role: "system", content: systemFor(st) + fresh + voiceNote }, ...st.history.slice(opts && opts.voice ? -6 : -MAX_HISTORY), { role: "user", content: userText }];
   const reply = await complete(env, messages);
   try { const cur = await getState(env, chatId); st.history = cur.history || st.history; } catch {}
+  if (FACT_RE.test(userText) && userText.length < 400) await extractFact(env, st, userText);
+  try { const cur2 = await getState(env, chatId); st.history = cur2.history || st.history; if (cur2.facts && !st.facts) st.facts = cur2.facts; } catch {}
   st.history.push({ role: "user", content: userText }, { role: "assistant", content: reply });
   if (st.history.length > MAX_HISTORY) compactAsync(env, chatId, st).catch((e) => console.log("compact: " + e.message));
   await putState(env, chatId, st);
@@ -1306,6 +1329,13 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "remember") {
+        const before = (st.facts || []).length;
+        await extractFact(env, st, text);
+        await putState(env, chatId, st);
+        await sendMsg(env, chatId, (st.facts || []).length > before ? "تمام ✅ حفظتها. تشوف اللي فاكره بـ /memory" : "مفهمتش المعلومة، اكتبها تاني بشكل أوضح 🙏");
+        return null;
+      }
       if (it.kind === "brief") { await handleMessage(env, { chat: { id: chatId }, text: "/brief " + text }); return null; }
       if (it.kind === "live") {
         let ans = null;
@@ -1380,6 +1410,7 @@ function parseBriefTime(t) {
 function detectIntent(t) {
   const x = t.trim();
   if (/(ابعتلي|ابعت لي|عايز|عاوز|فعل)/.test(x) && /(ملخص|brief)/.test(x) && /(كل يوم|يوميا|يومياً|كل صباح)/.test(x) && x.length < 150) return { kind: "brief" };
+  if (/^افتكر\s*(إن|ان|أن)\s/.test(x) && x.length < 300) return { kind: "remember" };
   const lk = liveKind(x);
   if (lk && x.length < 120) return { kind: "live", arg: lk };
   if (/^(فكرني|فكّرني|ذكرني|ذكّرني|نبهني|نبّهني)\s/.test(x) && x.length < 300) return { kind: "remind" };
@@ -1429,6 +1460,18 @@ async function handleMessage(env, msg) {
         st.section = null; await putState(env, chatId, st);
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
       case "/search": await handleSearch(env, chatId, st, argument, false); return;
+      case "/memory": case "/ذاكرتي": {
+        const f = st.facts || [];
+        await sendMsg(env, chatId, f.length ? "اللي فاكره عنك:\n" + f.map((x, i) => `${i + 1}. ${x}`).join("\n") + "\n\nلمسح واحدة: /forget رقمها\nلمسح الكل: /forget all" : "لسه مفيش حاجة محفوظة عنك. قولي عن نفسك أو اكتب «افتكر إن ...» وأحفظها.");
+        return;
+      }
+      case "/forget": case "/انسى": {
+        if (/^(all|الكل|كله)/i.test(argument)) { st.facts = []; st.summary = ""; await putState(env, chatId, st); await sendMsg(env, chatId, "مسحت كل اللي فاكره عنك ✅"); return; }
+        const n = parseInt(argument, 10);
+        if (!n || !st.facts || n < 1 || n > st.facts.length) { await sendMsg(env, chatId, "اكتب رقم المعلومة من /memory، أو /forget all."); return; }
+        const gone = st.facts.splice(n - 1, 1)[0]; await putState(env, chatId, st);
+        await sendMsg(env, chatId, `نسيت: ${gone} ✅`); return;
+      }
       case "/brief": case "/ملخص": {
         const stub = chatStub(env, chatId);
         if (/^(off|وقف|الغي|إلغاء|ايقاف)/i.test(argument)) { await stub.fetch("https://do/brief/set", { method: "POST", body: JSON.stringify({ off: true }) }); await sendMsg(env, chatId, "وقفت الملخص اليومي ✅"); return; }
