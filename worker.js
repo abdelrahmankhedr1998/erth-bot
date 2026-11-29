@@ -850,6 +850,62 @@ async function handleQuiz(env, chatId, st, topic) {
   }
 }
 
+const LISTING_SYS = "انت إرث، مساعد سمسار عقارات مصري شاطر. المستخدم هيديك بيانات وحدة عقارية. اكتب إعلانين بالعامية المصرية المهذبة والجذابة: (1) بوست كامل مناسب لفيسبوك وواتساب (عنوان قوي، مميزات في نقط قصيرة بإيموجي معتدلة، السعر والموقع، ودعوة للتواصل). (2) نسخة قصيرة من 3 سطور للواتساب. استخدم المعلومات اللي اتقالت بس، متخترعش أي ميزة أو سعر أو مساحة أو رقم تليفون مش مذكور، وممنوع أي صفة مش مذكورة صراحة (زي واسع أو مميز أو قلب المنطقة أو جاهز للسكن). افصل بين الإعلانين بسطر فيه 〰️〰️〰️ بس. لا تكتب أي placeholder بين أقواس مربعة؛ لو رقم التواصل مش موجود اكتب «للتواصل رسالة خاصة». لو حاجة مهمة ناقصة (السعر، المساحة، الموقع، رقم التواصل) اكتب في آخر سطر منفصل «ناقص:» وسمّيها. من غير مقدمات.";
+async function handleListing(env, chatId, st, text) {
+  await typing(env, chatId);
+  const out = await complete(env, [{ role: "system", content: LISTING_SYS }, { role: "user", content: text.slice(0, 1500) }], { maxTokens: 1200 });
+  await sendLong(env, chatId, out);
+}
+const CRM_CLIENT_P = 'استخرج بيانات عميل عقاري من الرسالة. رد JSON بس: {"name":"الاسم","phone":"الرقم لو مذكور وإلا فاضي","need":"عايز إيه (نوع الوحدة، المنطقة، الميزانية) باختصار","notes":"معلومات إضافية عن العميل غير المذكورة في باقي الحقول، أو فاضي (متكررش كلمة الأمر زي ضيف أو عميل جديد)","follow_minutes":رقم دقايق من دلوقتي لحد المتابعة لو اتذكر ميعاد (وإلا 0)}. متخترعش بيانات.';
+const CRM_DEAL_P = 'استخرج صفقة عقارية من الرسالة. رد JSON بس: {"client":"اسم العميل أو الوحدة","what":"الوحدة والمنطقة باختصار","value":قيمة الصفقة بالجنيه كرقم,"pct":نسبة العمولة % كرقم لو مذكورة وإلا 0,"fee":عمولة بمبلغ ثابت كرقم لو مذكورة وإلا 0,"status":"open أو won أو lost"}. لو مفيش قيمة واضحة خلي value = 0. متخترعش أرقام.';
+const fmtN = (n) => new Intl.NumberFormat("en-US").format(Math.round(n));
+async function crmClient(env, chatId, st, text) {
+  let j = null;
+  for (let k = 0; k < 3 && !(j && j.name); k++) { try { j = jsonIn(await complete(env, [{ role: "system", content: CRM_CLIENT_P + "\nالوقت دلوقتي: " + cairoNow() }, { role: "user", content: text.slice(0, 500) }], { maxTokens: 300 })); } catch {} }
+  if (!j || !j.name) { await sendMsg(env, chatId, "مقدرتش أحدد اسم العميل. اكتب كده: «عميل جديد: أحمد 0100... عايز شقة 3 غرف في التجمع ميزانية 3 مليون»"); return; }
+  const cur = await getState(env, chatId);
+  st.crm = cur.crm || st.crm || { c: [], d: [] };
+  st.crm.c = st.crm.c.filter((x) => x.n !== j.name);
+  st.crm.c.push({ n: String(j.name).slice(0, 40), ph: String(j.phone || "").slice(0, 20), need: String(j.need || "").slice(0, 200), note: String(j.notes || "").slice(0, 200), t: Date.now() });
+  st.crm.c = st.crm.c.slice(-200);
+  await putState(env, chatId, st);
+  let fu = "";
+  const m = Math.round(Number(j.follow_minutes));
+  if (m >= 1 && m <= 60 * 24 * 90) {
+    const at = Date.now() + m * 60000;
+    await chatStub(env, chatId).fetch("https://do/remind/add", { method: "POST", body: JSON.stringify({ at, chat: chatId, text: `متابعة العميل ${j.name}${j.need ? " (" + String(j.need).slice(0, 60) + ")" : ""}` }) }).catch(() => {});
+    fu = `\n⏰ هفكرك بمتابعته ${whenText(at)}`;
+  }
+  await sendMsg(env, chatId, `سجلت العميل ✅ ${j.name}${j.phone ? " · " + j.phone : ""}${j.need ? "\n" + j.need : ""}${fu}\nكل عملائك: /clients`);
+}
+async function crmDeal(env, chatId, st, text) {
+  let j = null;
+  for (let k = 0; k < 3 && !(j && Number(j.value) > 0); k++) { try { j = jsonIn(await complete(env, [{ role: "system", content: CRM_DEAL_P }, { role: "user", content: text.slice(0, 500) }], { maxTokens: 300 })); } catch {} }
+  const v = Number(j && j.value);
+  if (!j || !(v > 0)) { await sendMsg(env, chatId, "مقدرتش أحدد قيمة الصفقة. اكتب كده: «صفقة: شقة التجمع للعميل أحمد بـ 3 مليون عمولة 2.5%»"); return; }
+  const cur = await getState(env, chatId);
+  st.crm = cur.crm || st.crm || { c: [], d: [] };
+  const comm = Number(j.fee) > 0 ? Number(j.fee) : v * (Number(j.pct) || 0) / 100;
+  const d = { id: "d" + Date.now().toString(36).slice(-5), who: String(j.client || "").slice(0, 40), what: String(j.what || "").slice(0, 60), v, comm: Math.round(comm), st: ["won", "lost"].includes(j.status) ? j.status : "open", t: Date.now() };
+  st.crm.d.push(d); st.crm.d = st.crm.d.slice(-200);
+  await putState(env, chatId, st);
+  await sendMsg(env, chatId, `سجلت الصفقة ✅ ${d.what || d.who} · ${fmtN(v)} جنيه${comm ? " · عمولة " + fmtN(comm) : ""}\nمتابعتها: /deals`);
+}
+async function showClients(env, chatId, st) {
+  const c = ((await getState(env, chatId)).crm || { c: [] }).c;
+  if (!c.length) { await sendMsg(env, chatId, "مفيش عملاء متسجلين. اكتب «عميل جديد: أحمد 0100... عايز شقة 3 غرف في التجمع ميزانية 3 مليون وكلمه بكرة»."); return; }
+  await sendLong(env, chatId, "👥 عملاءك (" + c.length + "):\n\n" + c.slice().reverse().slice(0, 25).map((x) => `• ${x.n}${x.ph ? " · " + x.ph : ""}${x.need ? "\n   " + x.need : ""}${x.note ? "\n   📝 " + x.note : ""}`).join("\n"));
+}
+async function showDeals(env, chatId, st) {
+  const d = ((await getState(env, chatId)).crm || { d: [] }).d;
+  if (!d.length) { await sendMsg(env, chatId, "مفيش صفقات متسجلة. اكتب «صفقة: شقة التجمع للعميل أحمد بـ 3 مليون عمولة 2.5%»."); return; }
+  const sum = (arr, k) => arr.reduce((a, x) => a + (x[k] || 0), 0);
+  const won = d.filter((x) => x.st === "won"), open = d.filter((x) => x.st === "open");
+  let txt = `💼 صفقاتك\n✅ اتقفلت: ${won.length} · عمولات ${fmtN(sum(won, "comm"))} جنيه\n⏳ مفتوحة: ${open.length} · عمولة متوقعة ${fmtN(sum(open, "comm"))} جنيه\n`;
+  if (open.length) txt += "\nالمفتوحة:\n" + open.map((x) => `• ${x.what || x.who} · ${fmtN(x.v)}${x.comm ? " · عمولة " + fmtN(x.comm) : ""}`).join("\n");
+  const rows = open.slice(0, 8).map((x) => [{ text: "✅ " + (x.what || x.who).slice(0, 18), callback_data: "m:cw:" + x.id }, { text: "❌", callback_data: "m:cx:" + x.id }]);
+  await sendMsg(env, chatId, txt, rows.length ? { inline_keyboard: rows } : undefined);
+}
 async function handleVision(env, chatId, st, photo, caption, sysOverride) {
   await typing(env, chatId);
   const bytes = await tgFileBytes(env, photo.file_id);
@@ -1523,6 +1579,11 @@ async function handleCallback(env, cb) {
   if (action === "clearyes") { await clearConv(env, chatId, st, false, msgId); return; }
   if (action === "cleardel") { await clearConv(env, chatId, st, true, msgId); return; }
   if (action === "clearno") { await sendMsg(env, chatId, "تمام، سيبتها زي ما هي."); return; }
+  if (action.startsWith("cw:") || action.startsWith("cx:")) {
+    const crm = (await getState(env, chatId)).crm; const d = crm && crm.d.find((x) => x.id === action.slice(3));
+    if (d) { d.st = action[1] === "w" ? "won" : "lost"; st.crm = crm; await putState(env, chatId, st); await sendMsg(env, chatId, d.st === "won" ? `مبروك 🎉 اتقفلت «${d.what || d.who}»${d.comm ? " · عمولتك " + fmtN(d.comm) : ""}` : `اتقفلت كخسارة «${d.what || d.who}»`); }
+    await showDeals(env, chatId, st); return;
+  }
   if (action === "newc" || action === "side") { await newConversation(env, chatId, st); await sendMsg(env, chatId, "فتحت محادثة جديدة ✨ القديمة محفوظة في /history"); return; }
   if (action === "chats" || action === "hist") { await showHistory(env, chatId, st); return; }
   if (action.startsWith("ho:")) { await openConv(env, chatId, st, action.slice(3)); return; }
@@ -1593,7 +1654,7 @@ async function llmToken(env, exp) {
 
 async function handleAnalyze(env, chatId, st, file, request) {
   const exp = Date.now() + 15 * 60e3;
-  const ok = await dispatchDocJob(env, chatId, "analyze", JSON.stringify({ file_id: file.file_id, name: file.name, request: request.slice(0, 600), exp, tok: await llmToken(env, exp), api: "https://erth-bot.erth-bot.workers.dev/llm/code" }));
+  const ok = await dispatchDocJob(env, chatId, "analyze", JSON.stringify({ file_id: file.file_id, name: file.name, request: request.slice(0, 600), dash: /(داشبورد|dashboard|لوحة (بيانات|تحكم)|لوحة معلومات)/i.test(request), exp, tok: await llmToken(env, exp), api: "https://erth-bot.erth-bot.workers.dev/llm/code" }));
   const ack = await sendMsg(env, chatId, ok ? "بحلل الملف… ⏳ هيوصلك الرد والملفات هنا خلال دقيقة أو اتنين." : ERROR_TEXT);
   if (ok) await noteAck(env, chatId, ack);
 }
@@ -1624,6 +1685,9 @@ async function routePlainText(env, chatId, st, text, opts) {
     const it = detectIntent(text);
     if (it) {
       if (it.kind === "code") { await handleCode(env, chatId, st, text.replace(/^(اكتبلي|اكتب)\s+/, ""), false); return null; }
+      if (it.kind === "listing") { await handleListing(env, chatId, st, text); return null; }
+      if (it.kind === "crmc") { await crmClient(env, chatId, st, text); return null; }
+      if (it.kind === "crmd") { await crmDeal(env, chatId, st, text); return null; }
       if (it.kind === "menu") { await handleCallback(env, { id: "x", data: "m:" + it.arg, message: { chat: { id: chatId } }, from: { id: chatId } }); return null; }
       if (it.kind === "canned") { await sendMsg(env, chatId, it.arg); return null; }
       if (it.kind === "expense") { await handleExpenseText(env, chatId, st, text); return null; }
@@ -1732,6 +1796,9 @@ async function handleLinkExplain(env, chatId, st, text) {
 
 function detectIntent(t) {
   const x = t.trim();
+  if (/^(اكتبلي|اكتب|اعملي|اعمللي|جهزلي|جهز)\s/.test(x) && /(اعلان|إعلان|بوست|وصف)/.test(x) && /(شقة|شقه|فيلا|محل|ارض|أرض|عقار|وحدة|دوبلكس|مكتب|استوديو|توين هاوس)/.test(x) && x.length < 900) return { kind: "listing" };
+  if (/^(عميل جديد|ضيف عميل|سجل عميل|عميلي الجديد)\s*[:：]?\s*\S/.test(x) && x.length < 600) return { kind: "crmc" };
+  if (/^(صفقة|صفقه|سجل صفقة|سجل صفقه)\s*[:：]?\s*\S/.test(x) && /\d/.test(x) && x.length < 500) return { kind: "crmd" };
   if (/```/.test(x) || (/^(اكتب|اكتبلي|اكتبلى|اعملي|اعمللي|عايز|عاوز|ابني|برمجلي|شغللي|شغل)\s/.test(x) && /(كود|سكربت|سكريبت|برنامج|script|program)/i.test(x) && x.length < 600)) return { kind: "code" };
   if (/^(مسح المحادثة|امسح المحادثة|امسح الشات|ابدأ من جديد|نبدأ من جديد)$/.test(x)) return { kind: "menu", arg: "clear" };
   if (/^(محادثة جانبية|افتح محادثة جانبية|شات جانبي|محادثة جديدة|محادثاتي|المحادثات|السجل|سجل المحادثات)$/.test(x)) return { kind: "menu", arg: /محادثاتي|المحادثات|السجل/.test(x) ? "chats" : "newc" };
@@ -1807,6 +1874,8 @@ async function handleMessage(env, msg) {
       case "/rename": { if (!argument || !st.cur) { await sendMsg(env, chatId, "اكتب الاسم: /rename اسم المحادثة"); return; } await doj(env, chatId, "/cv/title", { id: st.cur, title: argument.slice(0, 32) }); await sendMsg(env, chatId, `اتسمت «${argument.slice(0, 32)}» ✅`); return; }
       case "/export": case "/تصدير": { if (!st.cur) { await sendMsg(env, chatId, "مفيش محادثة حالية."); return; } await exportConv(env, chatId, st.cur); return; }
       case "/main": case "/اساسية": await showHistory(env, chatId, st); return;
+      case "/clients": case "/عملائي": await showClients(env, chatId, st); return;
+      case "/deals": case "/صفقاتي": await showDeals(env, chatId, st); return;
       case "/expenses": case "/مصاريفي": await showExpenses(env, chatId, st); return;
       case "/clearexpenses": { st.exp = []; await putState(env, chatId, st); await sendMsg(env, chatId, "مسحت كل المصاريف."); return; }
       case "/memory": case "/ذاكرتي": {
@@ -2170,6 +2239,18 @@ export default {
     }
     if (url.pathname === "/setup/profile" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       return Response.json(await setupProfile(env));
+    }
+    if (url.pathname === "/qa/upload" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const cid = url.searchParams.get("chat_id"); const bytes = new Uint8Array(await request.arrayBuffer());
+      const fd = new FormData(); fd.append("chat_id", cid); fd.append("disable_notification", "true"); fd.append("document", new Blob([bytes]), url.searchParams.get("name") || "qa.csv");
+      const j = await fetch(`${TG}${env.BOT_TOKEN}/sendDocument`, { method: "POST", body: fd }).then((r) => r.json());
+      const mid = j.result && j.result.message_id;
+      if (mid) await fetch(`${TG}${env.BOT_TOKEN}/deleteMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, message_id: mid }) });
+      return Response.json({ file_id: j.result && j.result.document && j.result.document.file_id, ok: j.ok });
+    }
+    if (url.pathname === "/qa/analyze" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const b = await request.json(); const st = await getState(env, b.chat_id);
+      await handleAnalyze({ ...env, __qa: true }, b.chat_id, st, { file_id: b.file_id, name: b.name }, b.request); return Response.json({ ok: true });
     }
     if (url.pathname === "/do/cv" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) return Response.json(await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/cv/index").then((r) => r.json()));
     if (url.pathname === "/do/brief" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {

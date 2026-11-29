@@ -112,6 +112,14 @@ def run_code(chat_id: int, payload: dict, dry: bool) -> None:
     sandbox.cleanup(d)
 
 
+DASH_SYS_EXTRA = (
+    " DASHBOARD MODE: build ONE polished dashboard image named dashboard.png in OUT (figure about 16x10 inches, dpi 130, light clean style, "
+    "title at the top, a row of 3-4 KPI numbers (totals, averages, top item) as big text boxes, then 3-4 meaningful charts (bar, line over time, pie/donut or top-N). "
+    "Choose the charts from the real columns, never invent data. Every Arabic string drawn on the figure (titles, labels, tick labels, legends) MUST be wrapped with the "
+    "predefined function ar(text) (it shapes and reverses Arabic correctly; the Cairo font is already set). Format numbers with thousands separators. "
+    "Also save the cleaned table as data.xlsx. Print only a 5-line Arabic summary of the key insights with real numbers."
+)
+
 ANALYZE_SYS = (
     "You write one Python 3 script that analyses a user's file. Rules: the input file path is in the variable INPUT "
     "(already defined, do not redefine it). Libraries available: pandas, numpy, matplotlib (use Agg), openpyxl, python-docx, "
@@ -196,7 +204,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
         return
     profile = _profile_file(path, name)
     msgs = [
-        {"role": "system", "content": ANALYZE_SYS},
+        {"role": "system", "content": ANALYZE_SYS + (DASH_SYS_EXTRA if payload.get("dash") else "")},
         {"role": "user", "content": "File name: %s\nFile preview:\n%s\n\nUser request (Arabic): %s" % (name, profile, request)},
     ]
     code, out, err, rc = "", "", "", 1
@@ -208,7 +216,11 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
             break
         script = os.path.join(work, "run.py")
         with open(script, "w", encoding="utf-8") as fh:
-            fh.write("INPUT = %r\nOUT = %r\nimport matplotlib\nmatplotlib.use('Agg')\n%s\n" % (path, out_dir, code))
+            pre = ("INPUT = %r\nOUT = %r\nimport matplotlib\nmatplotlib.use('Agg')\n"
+                   "import matplotlib.font_manager as _fm\n_fm.fontManager.addfont(%r)\nmatplotlib.rcParams['font.family'] = 'Cairo'\n"
+                   "def ar(t):\n    try:\n        import arabic_reshaper\n        from bidi.algorithm import get_display\n        return get_display(arabic_reshaper.reshape(str(t)))\n    except Exception:\n        return str(t)\n"
+                   % (path, out_dir, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Cairo-Regular.ttf")))
+            fh.write(pre + code + "\n")
         try:
             p = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=120, cwd=work)
             out, err, rc = p.stdout, p.stderr, p.returncode
