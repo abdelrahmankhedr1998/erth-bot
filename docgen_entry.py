@@ -238,6 +238,9 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
         except subprocess.TimeoutExpired:
             out, err, rc = "", "timeout after 120s", -1
         print("ANALYZE attempt=%d rc=%s\n--- stdout ---\n%s\n--- stderr ---\n%s" % (attempt, rc, out[-2000:], err[-2000:]), flush=True)
+        if rc == 0 and payload.get("dash") and not os.path.exists(os.path.join(out_dir, "dashboard.png")):
+            rc = 1
+            err = "The script finished but dashboard.png was NOT saved in OUT. Save the dashboard figure to os.path.join(OUT, 'dashboard.png') with fig.savefig(..., dpi=130)."
         if rc == 0:
             break
         msgs += [{"role": "assistant", "content": code}, {"role": "user", "content": "The script failed with this error, fix it and output the full corrected code only:\n" + err[-1500:]}]
