@@ -11,6 +11,10 @@ on:
       payload:
         description: request text, or JSON {files:[{file_id,kind,suffix}]} for stickers
         required: true
+      dry_run:
+        description: "1 = build a montage from synthetic images, upload it as an artifact, send nothing"
+        required: false
+        default: "0"
 
 permissions:
   contents: write
@@ -43,4 +47,11 @@ jobs:
           CHAT_ID: ${{ inputs.chat_id }}
           KIND: ${{ inputs.kind }}
           PAYLOAD: ${{ inputs.payload }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: python docgen_entry.py --chat-id "$CHAT_ID" --kind "$KIND" --payload "$PAYLOAD"
+      - name: Upload montage artifact
+        if: ${{ inputs.dry_run == '1' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: montage
+          path: dryrun/montage.mp4

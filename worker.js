@@ -63,6 +63,7 @@ const SECTION_PROMPTS = {
   docx: "اكتب موضوع ملف الوورد",
   stickers: "ابعت الصور أو الفيديوهات، ولما تخلص ابعت /done",
   site: "اكتبلي الموقع عايزه يبقى عن إيه وأنا أعمله وأديك اللينك",
+  montage: "ابعت الصور اللي عايزها في الفيديو — من 2 لـ 10 صور — ولما تخلص ابعت /done",
 };
 const ANSWER_PROMPT =
   "أنت «إيرث». صاحبك سألك سؤال بحث وده اللي لقيته على النت. جاوبه بالعامية المصرية، " +
@@ -626,6 +627,20 @@ async function handleSite(env, chatId, st, request, fromMenu) {
   if (fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("site"));
 }
 
+async function handleMontageMedia(env, chatId, st, fileId) {
+  st.montage = st.montage || [];
+  if (st.montage.length >= 10) {
+    await sendMsg(env, chatId, "الفيديو بياخد 10 صور بالكتير. ابعت /done وأنا أجهزه.");
+    return;
+  }
+  st.montage.push({ file_id: fileId });
+  await putState(env, chatId, st);
+  const n = st.montage.length;
+  await sendMsg(env, chatId, n < 2
+    ? `استلمت ${n} ✅ — محتاج صورة كمان على الأقل.`
+    : `استلمت ${n} ✅ — ابعت كمان، أو /done وأنا أجهز الفيديو.`);
+}
+
 // ----------------------------------------------------------------- menu
 
 function menuKb(env) {
@@ -636,8 +651,9 @@ function menuKb(env) {
     [{ text: "ملف إكسل", callback_data: "m:xlsx" }],
     [{ text: "ملف وورد", callback_data: "m:docx" }],
     [{ text: "موقع على النت", callback_data: "m:site" }],
+    [{ text: "فيديو من صورك", callback_data: "m:montage" }],
     [{ text: "ستيكرات", callback_data: "m:stickers" }],
-    [{ text: "قريبًا: فيديو، كودينج، مونتاج", callback_data: "m:soon" }],
+    [{ text: "قريبًا: كودينج", callback_data: "m:soon" }],
   ];
   if (env.TAVILY_API_KEY) rows.splice(6, 0, [{ text: "بحث في النت", callback_data: "m:search" }]);
   return { inline_keyboard: rows };
@@ -672,7 +688,7 @@ async function handleCallback(env, cb) {
     await sendMsg(env, chatId, SECTION_PROMPTS.chat);
     return;
   }
-  const map = { search: "search", image: "image", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers", site: "site" };
+  const map = { search: "search", image: "image", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers", site: "site", montage: "montage" };
   if (map[action]) {
     st.section = map[action]; await putState(env, chatId, st);
     await sendMsg(env, chatId, SECTION_PROMPTS[map[action]]);
@@ -691,6 +707,7 @@ async function routePlainText(env, chatId, st, text) {
     case "image": await handleImagine(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     case "pdf": case "xlsx": case "docx": await handleDocument(env, chatId, st, section, text, true); await putState(env, chatId, st); return null;
     case "site": await handleSite(env, chatId, st, text, true); await putState(env, chatId, st); return null;
+    case "montage": await sendMsg(env, chatId, "ابعت الصور نفسها مش كلام — من 2 لـ 10 صور — ولما تخلص /done"); return null;
     default: break;
   }
   return await chatReply(env, chatId, st, text);
@@ -726,9 +743,13 @@ async function handleMessage(env, msg) {
       case "/excel": case "/xlsx": await handleDocument(env, chatId, st, "xlsx", argument, false); return;
       case "/word": case "/docx": await handleDocument(env, chatId, st, "docx", argument, false); return;
       case "/site": case "/website": case "/موقع": await handleSite(env, chatId, st, argument, false); return;
+      case "/montage": case "/video": case "/فيديو": {
+        st.section = "montage"; await putState(env, chatId, st);
+        await sendMsg(env, chatId, SECTION_PROMPTS.montage); return;
+      }
       case "/links": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/audio": await sendMsg(env, chatId, "ابعتلي فويس نوت عادي وهفهمك وأرد عليك بصوتي 🎤"); return;
-      case "/videos": case "/coding": case "/montage": await sendMsg(env, chatId, SOON_TEXT); return;
+      case "/videos": case "/coding": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/mode": {
         const m = MODES[argument];
         if (m) {
@@ -741,6 +762,13 @@ async function handleMessage(env, msg) {
         st.history = []; st.summary = ""; await putState(env, chatId, st);
         await sendMsg(env, chatId, "بدأنا محادثة جديدة من الصفر. اتفضل 👌"); return;
       case "/done": {
+        const shots = st.montage || [];
+        if (shots.length >= 2) {
+          st.montage = []; st.section = null; await putState(env, chatId, st);
+          const ok = await dispatchDocJob(env, chatId, "montage", JSON.stringify({ files: shots }));
+          await sendMsg(env, chatId, ok ? "بجهز الفيديو… ⏳ هيوصلك هنا خلال دقيقتين." : ERROR_TEXT);
+          return;
+        }
         const files = st.stickers || [];
         if (!files.length) { await sendMsg(env, chatId, "مفيش صور متجمعة. ابعت صور الأول."); return; }
         st.stickers = []; await putState(env, chatId, st);
@@ -749,7 +777,7 @@ async function handleMessage(env, msg) {
         return;
       }
       case "/clear":
-        st.stickers = []; await putState(env, chatId, st);
+        st.stickers = []; st.montage = []; await putState(env, chatId, st);
         await sendMsg(env, chatId, "مسحت اللي جمعته. ابعت صور جديدة."); return;
       default:
         await sendMsg(env, chatId, UNKNOWN_TEXT); return;
@@ -760,6 +788,7 @@ async function handleMessage(env, msg) {
     const caption = (msg.caption || "").trim();
     if (caption) { await handleVision(env, chatId, st, msg.photo[msg.photo.length - 1], caption); return; }
     if (st.section === "stickers") { await handleStickerMedia(env, chatId, st, msg.photo[msg.photo.length - 1].file_id, "static", ".png"); return; }
+    if (st.section === "montage") { await handleMontageMedia(env, chatId, st, msg.photo[msg.photo.length - 1].file_id); return; }
     await handleVision(env, chatId, st, msg.photo[msg.photo.length - 1], "");
     return;
   }

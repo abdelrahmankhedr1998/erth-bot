@@ -103,6 +103,12 @@ class TelegramAPI:
         return self.call("sendVoice", files=files, chat_id=chat_id, caption=caption,
                          parse_mode="HTML")
 
+    def send_video(self, chat_id: int, filename: str, data: bytes, caption: str | None = None,
+                   duration: int | None = None) -> dict:
+        files = {"video": (filename, data, "video/mp4")}
+        return self.call("sendVideo", files=files, chat_id=chat_id, caption=caption,
+                         parse_mode="HTML", supports_streaming=True, duration=duration)
+
     def send_photo(self, chat_id: int, data: bytes, caption: str | None = None) -> dict:
         files = {"photo": ("image.jpg", data, "image/jpeg")}
         return self.call("sendPhoto", files=files, chat_id=chat_id, caption=caption,
