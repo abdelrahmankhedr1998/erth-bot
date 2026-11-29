@@ -797,6 +797,24 @@ async function cfImageRun(env, model, form) {
   return out;
 }
 
+async function hfImage(env, prompt, w, h) {
+  if (!env.HF_TOKEN) throw new Error("no hf");
+  const base = "https://black-forest-labs-flux-1-schnell.hf.space/gradio_api";
+  const hd = { Authorization: "Bearer " + env.HF_TOKEN, "Content-Type": "application/json" };
+  const r = await fetch(base + "/call/infer", { method: "POST", headers: hd, body: JSON.stringify({ data: [prompt.slice(0, 600), Math.floor(Math.random() * 1e6), true, w, h, 4] }) });
+  if (!r.ok) throw new Error("hf " + r.status);
+  const { event_id } = await r.json();
+  const t = await fetch(base + "/call/infer/" + event_id, { headers: hd });
+  const txt = await t.text();
+  const m = /event: complete\s+data: (\[.*\])/.exec(txt);
+  if (!m) throw new Error("hf nocomplete");
+  const url = JSON.parse(m[1])[0] && JSON.parse(m[1])[0].url;
+  if (!url) throw new Error("hf nourl");
+  const ir = await fetch(url, { headers: { Authorization: "Bearer " + env.HF_TOKEN } });
+  if (!ir.ok) throw new Error("hf img " + ir.status);
+  return new Uint8Array(await ir.arrayBuffer());
+}
+
 async function sendPhotoBytes(env, chatId, bytes, caption) {
   if (env.__app && env.__cap && await appStore(env, chatId, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), "image.jpg", "photo", caption, "image/jpeg")) return true;
   if (env.__cap && !env.__app) { let bin = ""; for (const x of bytes) bin += String.fromCharCode(x); env.__cap.push({ method: "sendPhoto", body: { caption: caption || "(bytes " + bytes.length + ")" }, audio: btoa(bin) }); return true; }
@@ -822,6 +840,7 @@ async function handleImagine(env, chatId, st, prompt, fromMenu) {
     async () => { const fd = new FormData(); fd.append("prompt", en); fd.append("width", "1024"); fd.append("height", "1024"); return cfImageRun(env, "@cf/black-forest-labs/flux-2-klein-9b", fd); },
     async () => cfImageRun(env, "@cf/black-forest-labs/flux-1-schnell", { prompt: en, steps: 4 }),
     async () => cfImageRun(env, "@cf/leonardo/lucid-origin", { prompt: en, steps: 4 }),
+    async () => hfImage(env, en, 1024, 1024),
     async () => { const r = await fetch(`${POLL_IMG}/${encodeURIComponent(en.slice(0, 800))}?width=1024&height=1024&nologo=true&seed=${Date.now()}`); if (!r.ok) throw new Error("poll " + r.status); return new Uint8Array(await r.arrayBuffer()); },
   ];
   for (const t of tries) {
@@ -1476,7 +1495,26 @@ function parseJsonLoose(raw) {
 }
 
 const SITE_SYS = "أنت مطور ويب محترف. اكتب صفحة ويب كاملة في ملف HTML واحد (CSS وJS جوه الملف، من غير مكتبات خارجية ولا صور خارجية) تنفّذ بالظبط اللي المستخدم طلبه وتشتغل فعلاً. اقرا الطلب حرفياً وبعناية: لو فيه كلمة غامضة اختار التفسير الأقرب لقصد المستخدم (مثلاً «عداد فونت ثانية» معناها عداد أرقام بخط كبير بيزيد كل ثانية، مش أداة لقياس حجم الخط). اللغة العربية RTL (dir=rtl و lang=ar)، خط system-ui، تصميم حديث أنيق ومتجاوب للموبايل أولاً، ألوان متناسقة وتباين عالي. لو الطلب أداة أو عداد أو لعبة أو حاسبة أو تايمر: الوظيفة هي محور الصفحة وتظهر كبيرة وواضحة من غير شرح زيادة، وتشتغل بجافاسكريبت حقيقي، وتبدأ لوحدها لو الطلب كده. لو الطلب موقع تعريفي أو متجر أو صفحة شخصية: محتوى حقيقي مقنع ومكتوب بعناية (عنوان رئيسي، أقسام واضحة، تفاصيل واقعية، زرار تواصل أو شراء شغال، فوتر)، مفيش lorem ولا كروت فاضية ولا placeholder. الصور: ممنوع <img> بروابط خارجية أو فاضية، استخدم إيموجي كبير أو تدرجات CSS أو SVG جوه الصفحة بدل الصور. لو الطلب عداد أو ساعة أو تايمر: الرقم يبقى ضخم جداً (font-size لا يقل عن clamp(5rem,26vw,14rem)) في نص الشاشة. كل id بتستخدمه في الجافاسكريبت لازم يكون موجود في الـ HTML. ارجع الكود بس من <!doctype html> لـ </html> من غير شرح ولا علامات ```.";
-const SITE_RICH = "أنت مطور ويب ومصمم محترف. اكتب موقع كامل غني في ملف HTML واحد (CSS وJS جوه الملف، من غير مكتبات ولا خطوط خارجية) ينفّذ بالظبط اللي المستخدم طلبه. اللغة العربية RTL (dir=rtl و lang=ar)، خط system-ui، موبايل أولاً ومتجاوب، لوحة ألوان واحدة متناسقة معرّفة في متغيرات CSS (لون أساسي ولون مميز وخلفية فاتحة أو داكنة بشكل متّسق في الصفحة كلها، وتباين عالي)، مسافات وأحجام خط متدرجة. المحتوى لازم يكون كامل وواقعي ومكتوب بعناية بالمصري الفصيح البسيط، ومفيش lorem ولا نص تجريبي. الأقسام المطلوبة بالترتيب كحد أدنى: (1) هيدر ثابت فيه الاسم وروابط تنقل لأقسام الصفحة، (2) قسم رئيسي hero بصورة خلفية كبيرة وعنوان قوي وزرار، (3) نبذة عن المشروع أو النشاط، (4) المميزات في 4 كروت، كل كارت فيه أيقونة SVG صغيرة بسيطة (مش دايرة ولا مربع فاضي) وعنوان ووصف، من غير صور، (5) معرض صور فيه 3 صور، (6) الأنواع أو الباقات أو الأسعار في جدول أو كروت مع ملاحظة صغيرة إن الأرقام استرشادية ويتم تعديلها، (7) الموقع بعنوان ونص عن المنطقة، (8) تواصل: نموذج (اسم وتليفون ورسالة) بيفتح واتساب برسالة جاهزة عن طريق رابط https://wa.me/ مع رقم تجريبي 201000000000 وزرار واتساب ثابت، (9) فوتر. الصور: ممنوع تماماً أي أشكال هندسية (دايرة أو مربع أو مثلث) أو إيموجي أو تدرجات كبديل للصور. كل صورة تتكتب بالشكل <img src=\"{{IMG:english description}}\" alt=\"وصف عربي\" loading=\"lazy\"> ولصورة الـ hero وأي صورة عريضة تتكتب {{IMG:wide|english description}} وممكن تستخدمها كمان داخل background-image:url({{IMG:wide|...}}). الوصف بالإنجليزي، مفصل (النوع والإضاءة والمكان والأسلوب)، من غير كلام مكتوب في الصورة. استخدم 5 صور بالظبط (hero واحدة عريضة، ونبذة واحدة، و3 للمعرض) بوصف مختلف لكل واحدة، وماتزودش. كل id في الجافاسكريبت لازم يكون موجود في الـ HTML. ارجع الكود بس من <!doctype html> لـ </html> من غير شرح ولا علامات ```.";
+const SITE_RICH = "أنت مطور ويب ومصمم محترف. اكتب موقع كامل غني في ملف HTML واحد (CSS وJS جوه الملف، من غير مكتبات ولا خطوط خارجية) ينفّذ بالظبط اللي المستخدم طلبه. اللغة العربية RTL (dir=rtl و lang=ar)، خط system-ui، موبايل أولاً ومتجاوب، لوحة ألوان واحدة متناسقة معرّفة في متغيرات CSS (لون أساسي ولون مميز وخلفية فاتحة أو داكنة بشكل متّسق في الصفحة كلها، وتباين عالي)، مسافات وأحجام خط متدرجة. المحتوى لازم يكون كامل وواقعي ومكتوب بعناية بالمصري الفصيح البسيط، ومفيش lorem ولا نص تجريبي. الأقسام المطلوبة بالترتيب كحد أدنى: (1) هيدر ثابت فيه الاسم وروابط تنقل لأقسام الصفحة، (2) قسم رئيسي hero بصورة خلفية كبيرة (مع طبقة داكنة شفافة فوقها عشان النص يبان) وعنوان قوي وسطر فرعي تحته وزرار، (3) نبذة عن المشروع أو النشاط، (4) المميزات في 4 كروت، كل كارت فيه أيقونة بالشكل {{ICON:اسم}} واسم الأيقونة واحد من: shield, home, tree, pool, car, gym, map, star, bolt, key, sun, building, heart, wifi, phone, clock (اختار الأنسب لمعنى الميزة، ولا تكتب SVG بنفسك أبداً)، وعنوان ووصف، من غير صور، (5) معرض صور فيه 3 صور، (6) الأنواع أو الباقات أو الأسعار (العملة جنيه مصري «ج.م» إلا لو طلب المستخدم عملة تانية) في جدول أو كروت مع ملاحظة صغيرة إن الأرقام استرشادية ويتم تعديلها، (7) الموقع بعنوان ونص عن المنطقة، (8) تواصل: نموذج (اسم وتليفون ورسالة) بيفتح واتساب برسالة جاهزة عن طريق رابط https://wa.me/ مع رقم تجريبي 201000000000 وزرار واتساب ثابت، (9) فوتر. الصور: ممنوع تماماً أي أشكال هندسية (دايرة أو مربع أو مثلث) أو إيموجي أو تدرجات كبديل للصور. كل صورة تتكتب بالشكل <img src=\"{{IMG:english description}}\" alt=\"وصف عربي\" loading=\"lazy\"> ولصورة الـ hero وأي صورة عريضة تتكتب {{IMG:wide|english description}} وممكن تستخدمها كمان داخل background-image:url({{IMG:wide|...}}). الوصف بالإنجليزي، مفصل (النوع والإضاءة والمكان والأسلوب)، من غير كلام مكتوب في الصورة. استخدم 5 صور بالظبط (hero واحدة عريضة، ونبذة واحدة، و3 للمعرض) بوصف مختلف لكل واحدة، وماتزودش. كل id في الجافاسكريبت لازم يكون موجود في الـ HTML. ارجع الكود بس من <!doctype html> لـ </html> من غير شرح ولا علامات ```.";
+const SITE_ICONS = {
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4",
+  home: "M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6",
+  tree: "M12 22v-6M12 16c-4 0-6-3-5-6-2-2-1-6 2-6 1-2 5-2 6 0 3 0 4 4 2 6 1 3-1 6-5 6z",
+  pool: "M2 19c2 0 2-1 4-1s2 1 4 1 2-1 4-1 2 1 4 1 2-1 4-1M2 15c2 0 2-1 4-1s2 1 4 1 2-1 4-1 2 1 4 1 2-1 4-1M8 12V6a2 2 0 014 0M15 12V6a2 2 0 014 0M8 8h7",
+  car: "M5 16l1.5-5a2 2 0 012-1.5h7a2 2 0 012 1.5L19 16v4h-2v-1.5H7V20H5zM8 13.5h.01M16 13.5h.01",
+  gym: "M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12",
+  map: "M12 22s7-6 7-12a7 7 0 00-14 0c0 6 7 12 7 12zM12 12a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
+  star: "M12 3l2.7 5.5 6 .9-4.4 4.2 1 6L12 16.8 6.7 19.6l1-6L3.3 9.4l6-.9z",
+  bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
+  key: "M14 10a4 4 0 11-1.2-2.8M12.5 11.5L21 20M17 16l2-2M15 18l2-2",
+  sun: "M12 7a5 5 0 100 10 5 5 0 000-10zM12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1",
+  building: "M5 21V4a1 1 0 011-1h8a1 1 0 011 1v17M15 9h3a1 1 0 011 1v11M8 7h4M8 11h4M8 15h4M3 21h18",
+  heart: "M12 21s-8-5-8-11a4.5 4.5 0 018-3 4.5 4.5 0 018 3c0 6-8 11-8 11z",
+  wifi: "M2 9a15 15 0 0120 0M5 12.5a10 10 0 0114 0M8.5 16a5 5 0 017 0M12 19.5h.01",
+  phone: "M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z",
+  clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2",
+};
+function siteIcon(n) { const d = SITE_ICONS[(n || "").trim().toLowerCase()] || SITE_ICONS.star; return `<svg class="ic" viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`; }
 const IMG_RE = /\{\{IMG:([^}]+)\}\}/g;
 const DEV_RE = /(^|\s)(طوّر|طور|كمّل|كمل|كملها|كمّلها|حسّن|حسن|عدّل|عدل|زوّد|زود|ضيف|أضف|اضف|develop|improve|complete|upgrade)(\s|$|ه|ها)/i;
 async function genSiteImage(env, desc) {
@@ -1486,6 +1524,7 @@ async function genSiteImage(env, desc) {
     async () => { const fd = new FormData(); fd.append("prompt", p); fd.append("width", String(w)); fd.append("height", String(h)); return cfImageRun(env, "@cf/black-forest-labs/flux-2-klein-9b", fd); },
     async () => cfImageRun(env, "@cf/black-forest-labs/flux-1-schnell", { prompt: p, steps: 4 }),
     async () => cfImageRun(env, "@cf/leonardo/lucid-origin", { prompt: p, steps: 4 }),
+    async () => hfImage(env, p, w, h),
     async () => { const r = await fetch(`${POLL_IMG}/${encodeURIComponent(p)}?width=${w}&height=${h}&nologo=true&seed=${Math.floor(Math.random() * 9999)}`); if (!r.ok) throw new Error("poll " + r.status); return new Uint8Array(await r.arrayBuffer()); },
   ];
   for (const t of [...tries, tries[3]]) { try { const b = await t(); if (b && b.length > 5000) return b; } catch (e) { console.log("site img: " + e.message); await new Promise((r) => setTimeout(r, 1500)); } }
@@ -1500,6 +1539,9 @@ async function materializeSite(env, html, slug) {
   })();
   for (let i = 0; i < descs.length; i += 3) await Promise.all(descs.slice(i, i + 3).map((d, k) => mk(d, i + k)));
   const FALL = "data:image/svg+xml;utf8," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='800' height='500'><rect width='800' height='500' fill='#d9dde3'/></svg>");
+  const SAFE = "<style>svg.ic{display:block;margin:0 auto .6rem;color:var(--color-primary,var(--primary,#b8860b))}html,body{overflow-x:hidden;max-width:100%}img,svg,video{max-width:100%}img{height:auto}header,nav{flex-wrap:wrap}header nav{display:flex;flex-wrap:wrap;gap:.2rem .9rem;justify-content:center}header{gap:.4rem;padding-top:.5rem!important;padding-bottom:.5rem!important}.hero{min-height:70vh}section[id]{scroll-margin-top:90px}.gallery .cards,.gallery>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}</style>";
+  html = html.replace(/<\/head>/i, SAFE + "</head>");
+  html = html.replace(/\{\{ICON:([^}]*)\}\}/g, (m, n) => siteIcon(n));
   const out = html.replace(IMG_RE, (m, d) => map[d.trim()] || FALL);
   return { html: out, n: descs.length, fails };
 }
@@ -1518,6 +1560,8 @@ function siteCheck(html, req, edit) {
     if (!/<meta[^>]+viewport/i.test(html)) return "no viewport";
     if (/<div[^>]*class="[^"]*(circle|square|triangle|shape|placeholder)[^"]*"[^>]*>\s*<\/div>/i.test(html)) return "shape placeholder";
     if (/wa\.me/i.test(html) === false) return "no whatsapp contact";
+    if ((html.match(/\{\{ICON:/g) || []).length < (edit ? 0 : 4)) return "no icons";
+    if (!edit && (html.match(/<svg\b/gi) || []).length > 2) return "hand-written svg shapes";
   }
   const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n");
   if (FUNC_RE.test(req)) { if (scripts.length < 120 || !/(setInterval|setTimeout|addEventListener|onclick|requestAnimationFrame)/.test(scripts + html)) return "functional request without working script"; }
@@ -2706,7 +2750,7 @@ export default {
     if (sim) {
       const b = await env.BOT_STATE.get(`simg:${sim[1]}:${sim[2]}`, "arrayBuffer");
       if (!b) return new Response("no", { status: 404 });
-      return new Response(b, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=31536000, immutable" } });
+      const u8 = new Uint8Array(b); const isW = u8[8] === 0x57 && u8[9] === 0x45; return new Response(b, { headers: { "content-type": isW ? "image/webp" : "image/jpeg", "cache-control": "public, max-age=31536000, immutable" } });
     }
     if (url.pathname.startsWith("/s/")) {
       const slug = url.pathname.slice(3).replace(/[^a-z0-9]/gi, "");
