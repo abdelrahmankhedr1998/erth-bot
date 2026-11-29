@@ -314,7 +314,7 @@ function drawDeals(f){DF=f;var d=window._deals,D=document.getElementById('w-deal
 function ds(id,s){hap('medium');api('deal',{id:id,s:s}).then(loadWork)}
 
 var DEMO=/demo=1/.test(Q);
-function inl(t){return esc(t).replace(/&lt;(\/?)(b|i|code)&gt;/g,'<$1$2>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s<)]+)/g,'<a href="$1">$1</a>')}
+function inl(t){return esc(t).replace(/&lt;(\/?)(b|i|code|pre)&gt;/g,'<$1$2>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s<)]+)/g,'<a href="$1">$1</a>')}
 function rich(t){return String(t==null?'':t).split('```').map(function(p,i){if(i%2===1){var c=p.replace(/^[a-zA-Z0-9+#-]*\n/,'').replace(/\n$/,'');return '<div class="code"><button class="cp" onclick="cpy(this)">نسخ</button><pre>'+esc(c)+'</pre></div>'}return inl(p.replace(/^\n+|\n+$/g,''))}).join('')}
 function cpy(b){var t=b.parentNode.querySelector('pre').textContent;try{navigator.clipboard.writeText(t);b.textContent='اتنسخ ✓'}catch(e){var x=document.createElement('textarea');x.value=t;document.body.appendChild(x);x.select();try{document.execCommand('copy');b.textContent='اتنسخ ✓'}catch(_){}x.remove()}hap()}
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="http"]');if(a&&TG&&TG.openLink){e.preventDefault();TG.openLink(a.href)}});

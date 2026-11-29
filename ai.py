@@ -404,19 +404,28 @@ def write_document_spec(chat_id: int, request_text: str, kind: str) -> str:
         {"role": "system", "content": system},
         {"role": "user", "content": request_text},
     ]
-    for _ in range(2):
+    import re as _re
+    for _ in range(4):
         raw = _complete(messages, chat_id)
-        text = raw.strip()
-        start, end = text.find("{"), text.rfind("}")
-        if start >= 0 and end > start:
-            candidate = text[start:end + 1]
-            try:
-                json.loads(candidate)
-                return candidate
-            except Exception:
-                pass
+        text = _re.sub(r"```(?:json)?", "", raw).strip()
+        start = text.find("{")
+        if start >= 0:
+            body = text[start:]
+            end = body.rfind("}")
+            cands = []
+            if end > 0:
+                cands.append(body[:end + 1])
+            cands.append(body)
+            for cand in cands:
+                c = _re.sub(r",\s*([}\]])", r"\1", cand)
+                for fix in ("", "}", "]}", "}]}", "\"}", "\"}]}", "\"]}", "\"}}", "]}}"):
+                    try:
+                        json.loads(c + fix)
+                        return c + fix
+                    except Exception:
+                        pass
         messages.append({"role": "assistant", "content": raw[:2000]})
-        messages.append({"role": "user", "content": "الـ JSON ده مش صالح. ابعته تاني JSON صالح بس، من غير أي كلام."})
+        messages.append({"role": "user", "content": "الـ JSON ده مش صالح أو ناقص. ابعته تاني قصير وكامل، JSON صالح بس، من غير أي كلام."})
     raise AIError("document spec is not valid JSON")
 
 
