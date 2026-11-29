@@ -1,12 +1,22 @@
-"""Telegram bot: turns photos and videos into WhatsApp-ready sticker packs.
+"""Personal AI assistant + WhatsApp sticker bot on Telegram.
 
-Flow
-  user sends photos / videos  ->  converted to WhatsApp-spec WebP
-  /done                       ->  packed into a .wastickers file and sent back
-  /tg                         ->  same stickers also published as a Telegram sticker set
+AI features (phase 1)
+  any text            ->  chat in Egyptian colloquial Arabic (or fusha with /mode فصحى)
+  /imagine <prompt>   ->  generated image from the prompt (also Arabic triggers like «ارسم»)
+  photo + caption     ->  answers the caption about the photo (image understanding)
 
-Runs either as a webhook service (production, e.g. Render) or with long polling
-(`python bot.py --poll`) for local testing.
+Sticker features (original)
+  photos / videos     ->  converted to WhatsApp-spec WebP stickers
+  /done               ->  packed into a .wastickers file and sent back
+  /tg                 ->  same stickers also published as a Telegram sticker set
+
+Runs with long polling (`python bot.py --poll`) under GitHub Actions; state survives
+restarts through the `state` branch (see state.py). A webhook mode is kept for any
+future always-on host.
+
+Later phases (not built): voice notes in/out (see ai.py notes), live calls,
+bot-built websites published to GitHub Pages. The routing below already separates
+per-chat state so multiple users can share the bot.
 """
 
 from __future__ import annotations
@@ -14,11 +24,15 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
+import signal
 import threading
 import time
 
 from flask import Flask, jsonify, request
 
+import ai
+import state
 from stickers import (
     MAX_STICKERS,
     MIN_STICKERS,
@@ -46,7 +60,7 @@ def _load_dotenv(path: str = ".env") -> None:
 _load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("stickerbot")
+log = logging.getLogger("aibot")
 
 BOT_TOKEN = (os.environ.get("BOT_TOKEN") or "").strip()
 PACK_AUTHOR = (os.environ.get("PACK_AUTHOR") or "Sticker Bot").strip()
@@ -54,29 +68,83 @@ PUBLIC_URL = (os.environ.get("WEBHOOK_BASE_URL") or os.environ.get("RENDER_EXTER
 SECRET = (os.environ.get("WEBHOOK_SECRET") or hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:24]).strip()
 STICKER_APP_URL = "https://play.google.com/store/apps/details?id=com.marsvard.stickermakerforwhatsapp"
 
+# Access control: empty = open to everyone, otherwise a comma-separated allow-list.
+ALLOWED_CHAT_IDS = {
+    int(x) for x in (os.environ.get("ALLOWED_CHAT_IDS") or "").split(",") if x.strip().lstrip("-").isdigit()
+}
+
 api = TelegramAPI(BOT_TOKEN) if BOT_TOKEN else None
 app = Flask(__name__)
 
 # --------------------------------------------------------------------------- copy
 
 WELCOME = (
-    "أهلًا 👋\n"
-    "ابعتلي صور، أو فيديو/جيف، وأنا أعملك منهم باكدج ستيكرز واتساب جاهز.\n\n"
-    "• من ٣ لـ ٣٠ ستيكر في الباكدج.\n"
-    "• الفيديو والجيف بيتحولوا لستيكر متحرك (أول ١٠ ثواني).\n"
-    "• الصور بتتقص مربع وتتظبط على مقاس واتساب ٥١٢×٥١٢.\n\n"
-    "لما تخلص ابعت /done وهبعتلك ملف واحد تفتحه بتطبيق Sticker maker وتضيفه لواتساب.\n"
-    "/pack اسم الباكدج — تسمية الباكدج\n"
-    "/clear — تمسح اللي جمعته\n"
-    "/tg — نفس الستيكرات تتحول لباكدج تليجرام كمان"
+    "أهلًا بيك 👋 أنا مساعدك الشخصي.\n\n"
+    "🗣 <b>كلام:</b> اكتبلي أي حاجة بالمصري وهرد عليك، اسألني في أي موضوع.\n"
+    "🎨 <b>صور من وصف:</b> ابعت /imagine وبعدها وصف الصورة، أو اكتب «ارسم قطة في وسط البلد» وأنا أعملهالك.\n"
+    "🖼 <b>فهم الصور:</b> ابعتلي صورة ومعاها سؤال في نفس الرسالة وأنا أجاوبك عنها.\n"
+    "🩹 <b>ستيكرات واتساب:</b> ابعت صور من غير كلام، ولما تخلص ابعت /done وهبعتلك باكدج جاهز.\n\n"
+    "/mode مصري أو فصحى — اختيار طريقة الكلام\n"
+    "/new — بداية محادثة جديدة من الصفر\n"
+    "/help — الشرح ده تاني"
 )
 
-UNKNOWN_TEXT = "ابعتلي صور أو فيديو، أو اكتب /help لو محتاج الشرح."
+UNKNOWN_TEXT = "مش فاهم الأمر ده. ابعت /help وهقولك أعرف أعمل إيه."
 
 NO_TOKEN = "البوت مش متظبط: التوكن ناقص على السيرفر."
 
+DENIED_TEXT = "البوت ده خاص، مش متاح للاستخدام العام دلوقتي."
 
-# --------------------------------------------------------------------------- state
+QUOTA_TEXT = "الحصة المجانية خلصت مؤقتًا 😅 جرب تاني بعد شوية (بترجع كل يوم)."
+
+ERROR_TEXT = "حصل خطأ غير متوقع، جرب تاني."
+
+# Image-generation triggers: an explicit command, or a message that starts with one
+# of these phrases (the rest of the message is the prompt).
+IMAGE_TRIGGERS = [
+    "ارسم لي", "ارسملي", "ارسم", "اعملي صورة", "اعمل صورة", "عمل صورة",
+    "هات صورة", "عايز صورة", "عاوز صورة", "صمم صورة", "صمم", "تخيل ",
+    "تخيل", "صورة ل", "draw ", "generate an image", "make an image",
+]
+
+
+def extract_image_prompt(text: str) -> str | None:
+    low = text.strip().lower()
+    for trigger in IMAGE_TRIGGERS:
+        if low.startswith(trigger):
+            prompt = text.strip()[len(trigger):].strip(" :،.-")
+            return prompt or None
+    return None
+
+
+def is_allowed(chat_id: int) -> bool:
+    return not ALLOWED_CHAT_IDS or chat_id in ALLOWED_CHAT_IDS
+
+
+def send_long(chat_id: int, text: str) -> None:
+    """Telegram caps messages at 4096 chars; split on paragraph boundaries."""
+    chunks, current = [], ""
+    for para in text.split("\n"):
+        if len(current) + len(para) + 1 > 4000:
+            if current:
+                chunks.append(current)
+            current = para
+        else:
+            current = f"{current}\n{para}" if current else para
+    if current:
+        chunks.append(current)
+    for chunk in chunks or [text[:4000]]:
+        api.send_message(chat_id, chunk)
+
+
+def typing(chat_id: int, action: str = "typing") -> None:
+    try:
+        api.call("sendChatAction", chat_id=chat_id, action=action)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------- sticker sessions
 
 
 MAX_SESSIONS = 200  # keeps the free instance's memory bounded on a public bot
@@ -130,7 +198,7 @@ def schedule_count_message(chat_id: int, sess: Session) -> None:
     sess.timer.start()
 
 
-# --------------------------------------------------------------------------- helpers
+# --------------------------------------------------------------------------- sticker helpers
 
 
 def add_media(chat_id: int, media: dict, kind: str, suffix: str = ".mp4") -> None:
@@ -214,18 +282,92 @@ def publish_telegram_set(chat_id: int) -> None:
         api.send_message(chat_id, f"مش قادر أعمل باكدج تليجرام: {exc}")
 
 
+# --------------------------------------------------------------------------- AI handlers
+
+
+def handle_chat(chat_id: int, text: str) -> None:
+    typing(chat_id)
+    try:
+        reply = ai.chat(chat_id, text)
+    except ai.QuotaError:
+        api.send_message(chat_id, QUOTA_TEXT)
+        return
+    except Exception:
+        log.exception("chat failed")
+        api.send_message(chat_id, ERROR_TEXT)
+        return
+    send_long(chat_id, reply)
+
+
+def handle_vision(chat_id: int, photo: dict, caption: str) -> None:
+    typing(chat_id)
+    try:
+        image = api.download_file(photo["file_id"])
+    except TelegramError as exc:
+        api.send_message(chat_id, f"مش قادر أنزّل الصورة من تليجرام: {exc}")
+        return
+    try:
+        reply = ai.describe_image(chat_id, image, caption)
+    except ai.QuotaError:
+        api.send_message(chat_id, QUOTA_TEXT)
+        return
+    except Exception:
+        log.exception("vision failed")
+        api.send_message(chat_id, ERROR_TEXT)
+        return
+    send_long(chat_id, reply)
+
+
+def handle_imagine(chat_id: int, prompt: str) -> None:
+    if not prompt:
+        api.send_message(chat_id, "اكتب وصف الصورة بعد الأمر، مثال:\n/imagine قطة بتشرب قهوة في قهوة بلدي")
+        return
+    typing(chat_id, "upload_photo")
+    try:
+        image = ai.make_image(prompt)
+    except ai.QuotaError:
+        api.send_message(chat_id, "في طلبات صور كتير دلوقتي، جرب بعد دقيقة.")
+        return
+    except Exception:
+        log.exception("image generation failed")
+        api.send_message(chat_id, ERROR_TEXT)
+        return
+    try:
+        api.send_photo(chat_id, image, caption=f"🎨 {prompt[:200]}")
+    except TelegramError as exc:
+        api.send_message(chat_id, f"الصورة اتعملت بس معرفتش أبعتها: {exc}")
+
+
 # --------------------------------------------------------------------------- routing
 
 
 def handle_message(msg: dict) -> None:
     chat_id = msg["chat"]["id"]
+    if not is_allowed(chat_id):
+        api.send_message(chat_id, DENIED_TEXT)
+        return
+
     text = (msg.get("text") or "").strip()
+    caption = (msg.get("caption") or "").strip()
 
     if text.startswith("/"):
         command = text.split()[0].split("@")[0].lower()
         argument = text[len(command):].strip()
         if command in ("/start", "/help"):
             api.send_message(chat_id, WELCOME)
+        elif command in ("/imagine", "/صورة"):
+            handle_imagine(chat_id, argument)
+        elif command == "/mode":
+            mode = ai.set_mode(chat_id, argument)
+            if mode == "egyptian":
+                api.send_message(chat_id, "تمام، هتكلم معاك بالمصري 😎")
+            elif mode == "fosha":
+                api.send_message(chat_id, "حسناً، سأتحدث معك باللغة العربية الفصحى.")
+            else:
+                api.send_message(chat_id, "اكتب /mode مصري أو /mode فصحى")
+        elif command in ("/new", "/newchat", "/reset"):
+            ai.reset_history(chat_id)
+            api.send_message(chat_id, "بدأنا محادثة جديدة من الصفر. اتفضل 👌")
         elif command == "/done":
             build_and_send_pack(chat_id)
         elif command == "/clear":
@@ -247,7 +389,10 @@ def handle_message(msg: dict) -> None:
         return
 
     if msg.get("photo"):
-        add_media(chat_id, msg["photo"][-1], "static")
+        if caption:
+            handle_vision(chat_id, msg["photo"][-1], caption)
+        else:
+            add_media(chat_id, msg["photo"][-1], "static")
         return
     if msg.get("video"):
         add_media(chat_id, msg["video"], "animated", suffix=".mp4")
@@ -262,12 +407,27 @@ def handle_message(msg: dict) -> None:
         doc = msg["document"]
         mime = (doc.get("mime_type") or "").lower()
         if mime.startswith("image/"):
-            add_media(chat_id, doc, "static")
+            if caption:
+                handle_vision(chat_id, doc, caption)
+            else:
+                add_media(chat_id, doc, "static")
         elif mime.startswith("video/"):
             suffix = os.path.splitext(doc.get("file_name") or "")[1] or ".mp4"
             add_media(chat_id, doc, "animated", suffix=suffix)
         else:
             api.send_message(chat_id, "ابعت صورة أو فيديو (أو ملف webp/png).")
+        return
+
+    if msg.get("voice") or msg.get("audio") or msg.get("video_note"):
+        api.send_message(chat_id, "الصوتيات لسه جاية قريب 🎙 دلوقتي ابعتلي كلام مكتوب أو صورة.")
+        return
+
+    if text:
+        prompt = extract_image_prompt(text)
+        if prompt is not None:
+            handle_imagine(chat_id, prompt)
+        else:
+            handle_chat(chat_id, text)
         return
 
     api.send_message(chat_id, UNKNOWN_TEXT)
@@ -283,9 +443,30 @@ def dispatch(update: dict) -> None:
         try:
             chat_id = (update.get("message") or {}).get("chat", {}).get("id")
             if chat_id:
-                api.send_message(chat_id, "حصل خطأ غير متوقع، جرب تاني.")
+                api.send_message(chat_id, ERROR_TEXT)
         except Exception:
             pass
+
+
+# --------------------------------------------------------------------------- state sync
+
+
+def sync_users_to_state() -> None:
+    for chat_id, prefs in ai.PREFS.items():
+        state.set_user(chat_id, prefs.to_json())
+
+
+def restore_users_from_state() -> None:
+    for chat_id_str, data in state.get_users().items():
+        try:
+            ai.PREFS[int(chat_id_str)] = ai.ChatPrefs.from_json(data or {})
+        except (ValueError, TypeError):
+            continue
+
+
+def save_everything() -> None:
+    sync_users_to_state()
+    state.save()
 
 
 # --------------------------------------------------------------------------- web
@@ -320,19 +501,32 @@ def ensure_webhook() -> None:
         log.error("setWebhook failed: %s", exc)
 
 
-# --------------------------------------------------------------------------- local run
+# --------------------------------------------------------------------------- polling
 
 
 def poll_forever() -> None:
     if not api:
         raise SystemExit(NO_TOKEN)
+    state.load()
+    restore_users_from_state()
+    state.periodic_saver()
+
+    def on_term(signum, frame):  # GitHub ends the job with SIGTERM at the time limit
+        log.info("SIGTERM received, saving state and exiting")
+        save_everything()
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+
     api.delete_webhook()
-    offset = None
-    log.info("polling for updates")
+    offset = state.get_offset()
+    log.info("polling for updates (offset=%s)", offset)
     while True:
         try:
             for update in api.get_updates(offset=offset, timeout=30):
                 offset = update["update_id"] + 1
+                state.set_offset(offset)
                 dispatch(update)
         except TelegramError as exc:
             log.error("polling error: %s", exc)

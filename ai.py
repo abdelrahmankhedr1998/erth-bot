@@ -1,0 +1,242 @@
+"""AI providers for the personal assistant bot.
+
+Free tiers only:
+  - Chat   : OpenRouter :free models (primary), Pollinations anonymous text (fallback)
+  - Vision : OpenRouter :free vision models
+  - Images : Pollinations anonymous image endpoint (keyless)
+
+Design notes for later phases (not built yet):
+  - Voice in/out will slot in as two functions here: transcribe(audio_bytes) and
+    speak(text, voice). The handlers in bot.py will call them when voice notes arrive
+    or when the user picks a voice reply. Keep provider logic in this file so that
+    change stays local.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import logging
+import threading
+import time
+import urllib.parse
+
+import requests
+
+log = logging.getLogger("aibot.ai")
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+POLLINATIONS_TEXT = "https://text.pollinations.ai"
+POLLINATIONS_IMAGE = "https://image.pollinations.ai/prompt"
+
+CHAT_MODELS = [  # tried in order, all :free so nothing is ever billed
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+]
+VISION_MODELS = [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-26b-a4b-it:free",
+]
+
+HTTP_TIMEOUT = 90
+MAX_HISTORY = 12  # messages kept per chat (user+assistant pairs count separately)
+MAX_REPLY_TOKENS = 700
+
+SYSTEM_PROMPTS = {
+    "egyptian": (
+        "انت مساعد شخصي ذكي اسمك «مساعد». بتتكلم بالعامية المصرية الطبيعية زي ما بيتكلم "
+        "المصريين مع بعض، ودود ومباشر ومن غير رسميات. جاوب على أي سؤال في أي موضوع. "
+        "خلي إجاباتك مختصرة ومفيدة، ولو السؤال محتاج شرح طويل قسمه لنقاط بسيطة. "
+        "لو حد سألك عن دين أو موضوع جاد ممكن تتحول للفصحى المبسطة. ممنوع تدّعي إنك إنسان."
+    ),
+    "fosha": (
+        "أنت مساعد شخصي ذكي. تحدث باللغة العربية الفصحى الواضحة، وأجب عن أي سؤال في أي "
+        "موضوع بإيجاز وفائدة. إن كان السؤال دينياً أو جاداً فالتزم الدقة والاحترام. "
+        "لا تدّعي أنك إنسان."
+    ),
+}
+DEFAULT_MODE = "egyptian"
+
+MODES = {"مصري": "egyptian", "egyptian": "egyptian", "فصحى": "fosha", "fosha": "fosha", "فصحه": "fosha"}
+
+
+class AIError(Exception):
+    """Every provider failed or the free quota is exhausted."""
+
+
+class QuotaError(AIError):
+    """Free quota exhausted for now; the user should try later."""
+
+
+# --------------------------------------------------------------------------- per-chat state
+
+
+class ChatPrefs:
+    def __init__(self, mode: str = DEFAULT_MODE) -> None:
+        self.mode = mode
+        self.history: list[dict] = []
+
+    def to_json(self) -> dict:
+        return {"mode": self.mode, "history": self.history[-MAX_HISTORY:]}
+
+    @classmethod
+    def from_json(cls, data: dict) -> "ChatPrefs":
+        prefs = cls(mode=data.get("mode", DEFAULT_MODE))
+        history = data.get("history") or []
+        prefs.history = [m for m in history if m.get("role") in ("user", "assistant") and m.get("content")][-MAX_HISTORY:]
+        return prefs
+
+
+PREFS: dict[int, ChatPrefs] = {}
+PREFS_LOCK = threading.Lock()
+
+
+def prefs_for(chat_id: int) -> ChatPrefs:
+    with PREFS_LOCK:
+        if chat_id not in PREFS:
+            PREFS[chat_id] = ChatPrefs()
+        return PREFS[chat_id]
+
+
+def reset_history(chat_id: int) -> None:
+    prefs_for(chat_id).history.clear()
+
+
+def set_mode(chat_id: int, word: str) -> str | None:
+    mode = MODES.get(word.strip().lower())
+    if mode:
+        prefs_for(chat_id).mode = mode
+    return mode
+
+
+# --------------------------------------------------------------------------- providers
+
+
+def _openrouter_key() -> str:
+    import os
+    return (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+
+
+def _openrouter_chat(messages: list[dict], models: list[str]) -> str:
+    key = _openrouter_key()
+    if not key:
+        raise AIError("no OpenRouter key configured")
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    last_error: str = "unknown"
+    quota_seen = False
+    for model in models:
+        body = {"model": model, "messages": messages, "max_tokens": MAX_REPLY_TOKENS}
+        try:
+            resp = requests.post(OPENROUTER_URL, headers=headers, json=body, timeout=HTTP_TIMEOUT)
+        except requests.RequestException as exc:
+            last_error = f"network: {exc}"
+            continue
+        if resp.status_code == 200:
+            try:
+                content = resp.json()["choices"][0]["message"]["content"]
+            except (ValueError, KeyError, IndexError) as exc:
+                last_error = f"bad payload: {exc}"
+                continue
+            if content and content.strip():
+                return content.strip()
+            last_error = "empty reply"
+            continue
+        if resp.status_code in (402, 429):
+            quota_seen = True
+            last_error = f"{model} rate limited ({resp.status_code})"
+            log.warning(last_error)
+            continue
+        last_error = f"{model} HTTP {resp.status_code}: {resp.text[:160]}"
+        log.warning(last_error)
+    if quota_seen:
+        raise QuotaError(last_error)
+    raise AIError(last_error)
+
+
+def _pollinations_chat(messages: list[dict]) -> str:
+    """Anonymous, keyless fallback. One reply per 45s per IP, 100/day."""
+    system = next((m["content"] for m in messages if m["role"] == "system"), "")
+    convo = "\n".join(
+        ("المستخدم: " if m["role"] == "user" else "المساعد: ") + m["content"]
+        for m in messages if m["role"] != "system"
+    )
+    url = f"{POLLINATIONS_TEXT}/{urllib.parse.quote(convo[-12000:])}"
+    if system:
+        url += "?system=" + urllib.parse.quote(system)
+    resp = requests.get(url, timeout=HTTP_TIMEOUT)
+    if resp.status_code == 402:
+        raise QuotaError("pollinations free limit")
+    resp.raise_for_status()
+    text = resp.text.strip()
+    if not text:
+        raise AIError("pollinations returned empty text")
+    return text
+
+
+def chat(chat_id: int, user_text: str) -> str:
+    prefs = prefs_for(chat_id)
+    system = SYSTEM_PROMPTS.get(prefs.mode, SYSTEM_PROMPTS[DEFAULT_MODE])
+    messages = [{"role": "system", "content": system}] + prefs.history + [{"role": "user", "content": user_text}]
+    if _openrouter_key():
+        reply = _openrouter_chat(messages, CHAT_MODELS)
+    else:
+        reply = _pollinations_chat(messages)
+    prefs.history.append({"role": "user", "content": user_text})
+    prefs.history.append({"role": "assistant", "content": reply})
+    prefs.history = prefs.history[-MAX_HISTORY:]
+    return reply
+
+
+def describe_image(chat_id: int, image_bytes: bytes, question: str) -> str:
+    prefs = prefs_for(chat_id)
+    system = SYSTEM_PROMPTS.get(prefs.mode, SYSTEM_PROMPTS[DEFAULT_MODE])
+    small = _shrink(image_bytes)
+    data = base64.b64encode(small).decode()
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": [
+            {"type": "text", "text": question or "صفلي الصورة دي"},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+        ]},
+    ]
+    return _openrouter_chat(messages, VISION_MODELS)
+
+
+def _shrink(image_bytes: bytes, max_side: int = 448) -> bytes:
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        im.thumbnail((max_side, max_side))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=80)
+        return buf.getvalue()
+    except Exception:  # pragma: no cover - Pillow always available in this project
+        return image_bytes
+
+
+# --------------------------------------------------------------------------- image generation
+
+
+IMAGE_MIN_GAP = 46  # pollinations anonymous: one image per 45s per IP
+_image_lock = threading.Lock()
+_last_image_at = 0.0
+
+
+def make_image(prompt: str) -> bytes:
+    """Generate an image from a text prompt. Raises QuotaError on 402."""
+    global _last_image_at
+    with _image_lock:
+        wait = IMAGE_MIN_GAP - (time.time() - _last_image_at)
+        if wait > 0:
+            time.sleep(wait)
+        url = f"{POLLINATIONS_IMAGE}/{urllib.parse.quote(prompt[:800])}?width=768&height=768&nologo=true&seed={int(time.time())}"
+        resp = requests.get(url, timeout=180)
+        _last_image_at = time.time()
+    if resp.status_code == 402:
+        raise QuotaError("pollinations image limit")
+    resp.raise_for_status()
+    data = resp.content
+    if not data.startswith(b"\xff\xd8") and b"png" not in data[:20]:
+        raise AIError("image endpoint did not return an image")
+    return data
