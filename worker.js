@@ -707,12 +707,23 @@ async function handleCode(env, chatId, st, request, fromMenu) {
   if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("code"));
 }
 
+function fakeBridge(env, b) {
+  if (!env.BRIDGE_TOKEN || b.t !== env.BRIDGE_TOKEN) return { error: "no" };
+  if (b.op === "drive") return { r: [{ name: "تجربة.xlsx" }] };
+  if (b.op === "mail") return { r: [{ subject: "test mail", from: "a@b.c" }] };
+  return { r: "unknown" };
+}
+
 async function bridgeCall(env, chatId, op, a) {
   const url = await env.BOT_STATE.get(`link:${chatId}`);
   if (!url) return { err: "no_link" };
   try {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ t: env.BRIDGE_TOKEN, op, a }), redirect: "follow" });
-    const j = await r.json();
+    let j;
+    if (url === `${SITE_BASE}/fake-bridge`) j = fakeBridge(env, { t: env.BRIDGE_TOKEN, op, a }); // a worker cannot fetch its own workers.dev URL
+    else {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ t: env.BRIDGE_TOKEN, op, a }), redirect: "follow" });
+      j = await r.json();
+    }
     if (j.error) return { err: "rejected" };
     return { r: j.r };
   } catch (e) { return { err: "unreachable" }; }
