@@ -62,6 +62,7 @@ const SECTION_PROMPTS = {
   xlsx: "اكتب المطلوب في ملف الإكسل",
   docx: "اكتب موضوع ملف الوورد",
   stickers: "ابعت الصور أو الفيديوهات، ولما تخلص ابعت /done",
+  site: "اكتبلي الموقع عايزه يبقى عن إيه وأنا أعمله وأديك اللينك",
 };
 const ANSWER_PROMPT =
   "أنت «إيرث». صاحبك سألك سؤال بحث وده اللي لقيته على النت. جاوبه بالعامية المصرية، " +
@@ -172,7 +173,40 @@ async function pollChat(messages) {
   return text.trim();
 }
 
+const GEMINI_TEXT_MODEL = "gemini-2.5-flash";
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+
+async function geminiChat(env, messages, opts = {}) {
+  if (!env.GEMINI_API_KEY) throw new Error("no gemini key");
+  const sys = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const contents = messages.filter((m) => m.role !== "system").map((m) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: String(m.content) }],
+  }));
+  const body = {
+    contents,
+    generationConfig: {
+      maxOutputTokens: opts.maxTokens || MAX_REPLY_TOKENS,
+      temperature: opts.temperature == null ? 0.9 : opts.temperature,
+      thinkingConfig: { thinkingBudget: 0 },
+    },
+  };
+  if (sys) body.systemInstruction = { parts: [{ text: sys }] };
+  const r = await fetch(`${GEMINI_BASE}/${opts.model || GEMINI_TEXT_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`gemini ${r.status}`);
+  const j = await r.json();
+  const parts = j?.candidates?.[0]?.content?.parts || [];
+  const text = parts.map((p) => p.text || "").join("").trim();
+  if (!text) throw new Error("gemini empty");
+  return text;
+}
+
 async function complete(env, messages) {
+  try { return await geminiChat(env, messages); } catch (e) { console.log(e.message); }
   try { return await orChat(env, messages, CHAT_MODELS); } catch (e) { console.log(e.message); }
   try { return await cfChat(env, messages); } catch (e) { console.log(e.message); }
   return await pollChat(messages);
@@ -417,6 +451,181 @@ async function handleStickerMedia(env, chatId, st, fileId, kind, suffix) {
   await sendMsg(env, chatId, text);
 }
 
+// ----------------------------------------------------------------- sites
+
+const SITE_BASE = "https://erth-bot.erth-bot.workers.dev";
+const SITE_DATA_SYS =
+  "أنت كاتب محتوى مواقع بالعربي. هتاخد وصف موقع وتطلع JSON بس، من غير أي كلام قبله أو بعده، " +
+  "بالشكل ده بالظبط:\n" +
+  '{"theme":"dark|light|warm|fresh","title":"اسم الموقع أو الشخص","tagline":"سطر تعريفي قصير",' +
+  '"hero_text":"جملة أو جملتين تحت العنوان","cta":"نص الزر",' +
+  '"about_title":"عنوان قسم النبذة","about":"فقرة من 2-3 جمل",' +
+  '"cards":[{"icon":"إيموجي واحد","title":"عنوان قصير","text":"جملة أو جملتين"}],' +
+  '"contact_title":"عنوان قسم التواصل","links":[{"label":"واتساب","href":"https://wa.me/..."}],' +
+  '"footer":"سطر الفوتر"}\n' +
+  "قواعد: محتوى عربي حقيقي مفيد ومختصر، جمل قصيرة من غير مبالغة أو كلام تسويقي فاضي. " +
+  "cards من 3 لـ4 عناصر. links لحد 3 عناصر والـhref يبقى https:// أو mailto: أو tel: أو #. " +
+  "لو معلومة زي رقم تليفون أو إيميل مش موجودة في الوصف متخترعهاش خالص، سيب links فاضية. " +
+  "theme اختار الأنسب لطبيعة الموقع.";
+
+function esc(v) {
+  return String(v == null ? "" : v)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function usableHref(h) {
+  const s = String(h || "").trim();
+  if (!/^(https?:\/\/|mailto:|tel:|#)/i.test(s)) return null;
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      if (!(u.pathname + u.search).replace(/^\/+/, "")) return null;
+    } catch (e) { return null; }
+  }
+  if (/^(mailto:|tel:)$/i.test(s)) return null;
+  return s;
+}
+
+function safeHref(h) {
+  const s = usableHref(h);
+  return s ? esc(s) : null;
+}
+
+const SITE_THEMES = {
+  dark: { bg: "#0a0f1e", panel: "#131a2e", text: "#eef2ff", muted: "#9aa7c2", accent: "#6d8bff", accent2: "#a06bff", line: "rgba(255,255,255,.09)" },
+  light: { bg: "#f5f7fb", panel: "#ffffff", text: "#101827", muted: "#5b667a", accent: "#2563eb", accent2: "#7c3aed", line: "rgba(16,24,39,.10)" },
+  warm: { bg: "#fff7f0", panel: "#ffffff", text: "#2a1a12", muted: "#7a6153", accent: "#e2703a", accent2: "#c2410c", line: "rgba(42,26,18,.10)" },
+  fresh: { bg: "#f1fbf6", panel: "#ffffff", text: "#0d2a22", muted: "#4d6b62", accent: "#0e9f6e", accent2: "#0d9488", line: "rgba(13,42,34,.10)" },
+};
+
+function renderSiteTemplate(d) {
+  const t = SITE_THEMES[d.theme] || SITE_THEMES.dark;
+  const cards = (Array.isArray(d.cards) ? d.cards : []).slice(0, 4).map((c) => `
+      <div class="card">
+        <div class="ico">${esc(c.icon || "•")}</div>
+        <h3>${esc(c.title)}</h3>
+        <p>${esc(c.text)}</p>
+      </div>`).join("");
+  const links = (Array.isArray(d.links) ? d.links : []).filter((l) => l && l.label).slice(0, 3)
+    .map((l) => ({ label: l.label, href: safeHref(l.href) }))
+    .filter((l) => l.href)
+    .map((l) => `<a class="pill" href="${l.href}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("");
+  const title = esc(d.title || "موقع");
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<meta name="description" content="${esc(d.tagline || "")}">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{--bg:${t.bg};--panel:${t.panel};--text:${t.text};--muted:${t.muted};--accent:${t.accent};--accent2:${t.accent2};--line:${t.line}}
+  html{scroll-behavior:smooth}
+  body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.75;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 22px}
+  header.hero{position:relative;overflow:hidden;padding:96px 0 88px;text-align:center}
+  header.hero::before{content:"";position:absolute;inset:-40% -10% auto;height:120%;background:
+    radial-gradient(closest-side,rgba(255,255,255,.16),transparent 70%) 20% 30%/60% 60% no-repeat,
+    radial-gradient(closest-side,rgba(255,255,255,.12),transparent 70%) 80% 10%/55% 55% no-repeat,
+    linear-gradient(135deg,var(--accent),var(--accent2));filter:saturate(1.05);z-index:-1}
+  .hero h1{font-size:clamp(32px,5.2vw,58px);line-height:1.15;font-weight:800;letter-spacing:-.5px;color:#fff;text-shadow:0 2px 18px rgba(0,0,0,.18)}
+  .hero .tag{margin-top:14px;font-size:clamp(16px,2.2vw,21px);font-weight:600;color:rgba(255,255,255,.95)}
+  .hero p.sub{margin:16px auto 0;max-width:640px;color:rgba(255,255,255,.88);font-size:16px}
+  .cta{display:inline-block;margin-top:30px;padding:13px 30px;border-radius:999px;background:#fff;color:#111827;font-weight:700;text-decoration:none;box-shadow:0 10px 30px rgba(0,0,0,.18);transition:transform .15s ease,box-shadow .15s ease}
+  .cta:hover{transform:translateY(-2px);box-shadow:0 16px 38px rgba(0,0,0,.24)}
+  section{padding:64px 0}
+  section + section{border-top:1px solid var(--line)}
+  h2{font-size:clamp(22px,3vw,30px);font-weight:800;margin-bottom:18px}
+  .about p{color:var(--muted);font-size:17px;max-width:760px}
+  .grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));margin-top:26px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:26px 22px;box-shadow:0 12px 30px rgba(8,12,24,.06);transition:transform .16s ease,box-shadow .16s ease}
+  .card:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgba(8,12,24,.12)}
+  .card .ico{font-size:30px;line-height:1;margin-bottom:12px}
+  .card h3{font-size:18px;margin-bottom:8px}
+  .card p{color:var(--muted);font-size:15px}
+  .contact .row{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
+  .pill{display:inline-block;padding:11px 22px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--text);text-decoration:none;font-weight:600;font-size:15px;transition:border-color .15s ease,transform .15s ease}
+  .pill:hover{border-color:var(--accent);transform:translateY(-2px)}
+  footer{padding:34px 0 44px;border-top:1px solid var(--line);color:var(--muted);font-size:14px;text-align:center}
+  @media (max-width:600px){header.hero{padding:72px 0 64px}section{padding:48px 0}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <h1>${title}</h1>
+    ${d.tagline ? `<div class="tag">${esc(d.tagline)}</div>` : ""}
+    ${d.hero_text ? `<p class="sub">${esc(d.hero_text)}</p>` : ""}
+    ${links && d.cta ? `<a class="cta" href="#contact">${esc(d.cta)}</a>` : ""}
+  </div>
+</header>
+${d.about ? `<section class="about"><div class="wrap"><h2>${esc(d.about_title || "نبذة")}</h2><p>${esc(d.about)}</p></div></section>` : ""}
+${cards ? `<section><div class="wrap"><h2>${esc(d.about_title ? "التفاصيل" : "التفاصيل")}</h2><div class="grid">${cards}</div></div></section>` : ""}
+${links ? `<section class="contact" id="contact"><div class="wrap"><h2>${esc(d.contact_title || "تواصل معي")}</h2><div class="row">${links}</div></div></section>` : ""}
+<footer><div class="wrap">${esc(d.footer || d.title || "")}</div></footer>
+</body>
+</html>`;
+}
+
+function parseJsonLoose(raw) {
+  const s = String(raw || "");
+  const a = s.indexOf("{");
+  const b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new Error("no json");
+  return JSON.parse(s.slice(a, b + 1));
+}
+
+async function generateSite(env, request) {
+  let data;
+  try {
+    data = parseJsonLoose(await geminiChat(env, [
+      { role: "system", content: SITE_DATA_SYS },
+      { role: "user", content: request },
+    ], { maxTokens: 1600, temperature: 0.8 }));
+  } catch (e) {
+    console.log("site gemini: " + e.message);
+    data = parseJsonLoose(await complete(env, [
+      { role: "system", content: SITE_DATA_SYS + "\nمهم: ابعت JSON صالح بس." },
+      { role: "user", content: request },
+    ]));
+  }
+  if (!data || typeof data !== "object" || !data.title) throw new Error("bad site data");
+  return renderSiteTemplate(data);
+}
+
+async function saveSite(env, html) {
+  const slug = "s" + crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+  await env.BOT_STATE.put(`site:${slug}`, html);
+  return slug;
+}
+
+async function handleSite(env, chatId, st, request, fromMenu) {
+  if (!request) {
+    await sendMsg(env, chatId, "اكتبلي الموقع عايزه يبقى عن إيه، مثال:\n/site صفحة شخصية باسمي فيها شغلي وطرق التواصل");
+    return;
+  }
+  await sendMsg(env, chatId, "بجهز الموقع… ⏳");
+  let html;
+  try {
+    html = await generateSite(env, request);
+  } catch (e) {
+    console.log("site: " + e.message);
+    await sendMsg(env, chatId, "معرفتش أجهز الموقع دلوقتي، جرب تاني بعد شوية.");
+    return;
+  }
+  const slug = await saveSite(env, html);
+  try {
+    const key = `sites:${chatId}`;
+    const list = (await env.BOT_STATE.get(key, "json")) || [];
+    list.push({ slug, title: request.slice(0, 80), at: Date.now() });
+    await env.BOT_STATE.put(key, JSON.stringify(list.slice(-20)));
+  } catch (e) {}
+  await sendMsg(env, chatId, `الموقع جاهز: ${SITE_BASE}/s/${slug}`);
+  if (fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("site"));
+}
+
 // ----------------------------------------------------------------- menu
 
 function menuKb(env) {
@@ -426,6 +635,7 @@ function menuKb(env) {
     [{ text: "ملف PDF", callback_data: "m:pdf" }],
     [{ text: "ملف إكسل", callback_data: "m:xlsx" }],
     [{ text: "ملف وورد", callback_data: "m:docx" }],
+    [{ text: "موقع على النت", callback_data: "m:site" }],
     [{ text: "ستيكرات", callback_data: "m:stickers" }],
     [{ text: "قريبًا: فيديو، كودينج، مونتاج", callback_data: "m:soon" }],
   ];
@@ -462,7 +672,7 @@ async function handleCallback(env, cb) {
     await sendMsg(env, chatId, SECTION_PROMPTS.chat);
     return;
   }
-  const map = { search: "search", image: "image", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers" };
+  const map = { search: "search", image: "image", pdf: "pdf", xlsx: "xlsx", docx: "docx", stickers: "stickers", site: "site" };
   if (map[action]) {
     st.section = map[action]; await putState(env, chatId, st);
     await sendMsg(env, chatId, SECTION_PROMPTS[map[action]]);
@@ -480,6 +690,7 @@ async function routePlainText(env, chatId, st, text) {
     case "search": await handleSearch(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     case "image": await handleImagine(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     case "pdf": case "xlsx": case "docx": await handleDocument(env, chatId, st, section, text, true); await putState(env, chatId, st); return null;
+    case "site": await handleSite(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     default: break;
   }
   return await chatReply(env, chatId, st, text);
@@ -514,6 +725,7 @@ async function handleMessage(env, msg) {
       case "/pdf": await handleDocument(env, chatId, st, "pdf", argument, false); return;
       case "/excel": case "/xlsx": await handleDocument(env, chatId, st, "xlsx", argument, false); return;
       case "/word": case "/docx": await handleDocument(env, chatId, st, "docx", argument, false); return;
+      case "/site": case "/website": case "/موقع": await handleSite(env, chatId, st, argument, false); return;
       case "/links": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/audio": await sendMsg(env, chatId, "ابعتلي فويس نوت عادي وهفهمك وأرد عليك بصوتي 🎤"); return;
       case "/videos": case "/coding": case "/montage": await sendMsg(env, chatId, SOON_TEXT); return;
@@ -625,6 +837,39 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
+    if (url.pathname.startsWith("/s/")) {
+      const slug = url.pathname.slice(3).replace(/[^a-z0-9]/gi, "");
+      const html = slug ? await env.BOT_STATE.get(`site:${slug}`) : null;
+      if (!html) {
+        return new Response("<!doctype html><meta charset=utf-8><title>404</title><body style=\"font-family:system-ui;text-align:center;padding:60px\"><h1>الصفحة مش موجودة</h1></body>", {
+          status: 404, headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+    }
+    if (url.pathname === "/llm/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const msgs = [{ role: "user", content: "قول تمام بس" }];
+      const out = {};
+      try { out.or = (await orChat(env, msgs, CHAT_MODELS)).slice(0, 60); } catch (e) { out.or = "ERR " + e.message; }
+      try { out.gemini = (await geminiChat(env, msgs)).slice(0, 60); } catch (e) { out.gemini = "ERR " + e.message; }
+      try { out.cf = (await cfChat(env, msgs)).slice(0, 60); } catch (e) { out.cf = "ERR " + e.message; }
+      try { out.poll = (await pollChat(msgs)).slice(0, 60); } catch (e) { out.poll = "ERR " + e.message; }
+      return Response.json(out);
+    }
+    if (url.pathname === "/site/run" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const t0 = Date.now();
+      let body = {};
+      try { body = await request.json(); } catch {}
+      const prompt = String(body.prompt || "").slice(0, 2000);
+      if (!prompt) return Response.json({ error: "prompt required" }, { status: 400 });
+      try {
+        const html = await generateSite(env, prompt);
+        const slug = await saveSite(env, html);
+        return Response.json({ url: `${SITE_BASE}/s/${slug}`, bytes: html.length, ms: Date.now() - t0 });
+      } catch (e) {
+        return Response.json({ error: String(e.message), ms: Date.now() - t0 }, { status: 500 });
+      }
+    }
     if (url.pathname === "/health/run" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const { problems, healed } = await healthCheck(env);
       if (problems.length || healed.length) await reportProblem(env, problems, healed);
