@@ -54,6 +54,10 @@ def build_workbook(spec: dict) -> bytes:
         ws = wb.create_sheet(_clean_sheet_name(sheet_spec.get("name"), used))
         columns = sheet_spec.get("columns") or []
         rows = sheet_spec.get("rows") or []
+        import re as _re
+        _sample = " ".join(str(c.get("header", "")) for c in columns) + " " + " ".join(str(v) for r in rows[:20] for v in (r if isinstance(r, (list, tuple)) else []))
+        if _re.search(r"[\u0600-\u06FF]", _sample):
+            ws.sheet_view.rightToLeft = True
 
         for c, col in enumerate(columns, start=1):
             cell = ws.cell(row=1, column=c, value=col.get("header", f"Column {c}"))
