@@ -8,6 +8,14 @@ import bot
 
 
 def main() -> None:
+    _orig = bot.api.send_message
+
+    def quiet(chat_id, text, *a, **k):  # the worker already sent the instant ack
+        if isinstance(text, str) and text.startswith("جاري تجهيز"):
+            return None
+        return _orig(chat_id, text, *a, **k)
+
+    bot.api.send_message = quiet
     p = argparse.ArgumentParser()
     p.add_argument("--chat-id", type=int, required=True)
     p.add_argument("--kind", required=True, choices=["pdf", "xlsx", "docx", "stickers"])

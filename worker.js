@@ -306,6 +306,17 @@ async function transcribe(env, bytes) {
   return (j?.result?.text || "").trim();
 }
 
+function wavWrap(pcm, rate) {
+  const h = new ArrayBuffer(44), v = new DataView(h);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + pcm.length, true); w(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, "data"); v.setUint32(40, pcm.length, true);
+  const out = new Uint8Array(44 + pcm.length); out.set(new Uint8Array(h), 0); out.set(pcm, 44);
+  return out;
+}
+
 async function geminiTts(env, text) {
   if (!env.GEMINI_API_KEY) return null;
   const models = ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"];
@@ -325,12 +336,11 @@ async function geminiTts(env, text) {
       if (!r.ok) { console.log(`gemini tts ${model}: ${r.status}`); continue; }
       const j = await r.json();
       const b64 = j?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      const mime = j?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.mimeType || "audio/wav";
       if (!b64) continue;
       const bin = atob(b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return { bytes, mime };
+      const pcm = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
+      return { bytes: wavWrap(pcm, 24000), mime: "audio/wav" };
     } catch (e) { console.log("gemini tts: " + e.message); }
   }
   return null;
@@ -546,12 +556,76 @@ async function handleMessage(env, msg) {
   if (reply) await sendLong(env, chatId, reply);
 }
 
+// ----------------------------------------------------------------- monitoring
+
+const WEBHOOK_URL = "https://erth-bot.erth-bot.workers.dev/webhook";
+
+async function healthCheck(env) {
+  const problems = [];
+  let healed = [];
+  // 1. token valid
+  try {
+    const me = await (await fetch(`${TG}${env.BOT_TOKEN}/getMe`)).json();
+    if (!me.ok) problems.push("telegram token invalid: " + (me.description || ""));
+  } catch (e) { problems.push("telegram unreachable: " + e.message); }
+  // 2. webhook registered (self-heal)
+  try {
+    let info = await (await fetch(`${TG}${env.BOT_TOKEN}/getWebhookInfo`)).json();
+    const r = info.result || {};
+    if (info.ok && r.url !== WEBHOOK_URL) {
+      const sw = await (await fetch(`${TG}${env.BOT_TOKEN}/setWebhook`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: WEBHOOK_URL, secret_token: env.WEBHOOK_SECRET, allowed_updates: ["message", "callback_query"] }),
+      })).json();
+      if (sw.ok) healed.push("webhook was missing/changed, re-registered"); else problems.push("webhook missing and re-register failed: " + (sw.description || ""));
+    }
+    if (r.last_error_message && r.last_error_date && Date.now() / 1000 - r.last_error_date < 900) {
+      problems.push("telegram reports delivery error: " + r.last_error_message);
+    }
+    if ((r.pending_update_count || 0) > 20) problems.push("backlog of pending updates: " + r.pending_update_count);
+  } catch (e) { problems.push("webhook check failed: " + e.message); }
+  // 3. KV read/write
+  try {
+    await env.BOT_STATE.put("health:ping", String(Date.now()), { expirationTtl: 3600 });
+    const v = await env.BOT_STATE.get("health:ping");
+    if (!v) problems.push("KV write not readable");
+  } catch (e) { problems.push("KV unavailable: " + e.message); }
+  // 4. an LLM path works (at most one real call, last resort Pollinations counts)
+  try { await complete(env, [{ role: "user", content: "قول كلمة واحدة: تمام" }]); }
+  catch (e) { problems.push("all chat models failing: " + e.message); }
+  // 5. recent worker handler errors
+  try {
+    const last = await env.BOT_STATE.get("health:last_error", "json");
+    if (last && Date.now() - last.t < 20 * 60 * 1000) problems.push("handler error recently: " + last.msg);
+  } catch {}
+  return { problems, healed };
+}
+
+async function reportProblem(env, problems, healed) {
+  // de-dup: only report when the problem set changed or 6 hours passed
+  const key = JSON.stringify(problems.concat(healed));
+  const prev = await env.BOT_STATE.get("health:last_report", "json");
+  if (prev && prev.key === key && Date.now() - prev.t < 6 * 3600 * 1000) return false;
+  await env.BOT_STATE.put("health:last_report", JSON.stringify({ key, t: Date.now() }));
+  const body = { source: "erth-bot", problems, healed, at: new Date().toISOString() };
+  if (env.ALERT_URL) {
+    await fetch(env.ALERT_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  }
+  await env.BOT_STATE.put("health:alert", JSON.stringify(body));
+  return true;
+}
+
 // ----------------------------------------------------------------- entry
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
+    if (url.pathname === "/health/run" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const { problems, healed } = await healthCheck(env);
+      if (problems.length || healed.length) await reportProblem(env, problems, healed);
+      return Response.json({ problems, healed });
+    }
     if (url.pathname !== "/webhook") return new Response("not found", { status: 404 });
     if (request.method !== "POST") return new Response("method", { status: 405 });
     if (request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) {
@@ -563,8 +637,15 @@ export default {
       try {
         if (update.message) await handleMessage(env, update.message);
         else if (update.callback_query) await handleCallback(env, update.callback_query);
-      } catch (e) { console.log("handler error: " + (e.stack || e.message)); }
+      } catch (e) {
+        console.log("handler error: " + (e.stack || e.message));
+        try { await env.BOT_STATE.put("health:last_error", JSON.stringify({ t: Date.now(), msg: String(e.message).slice(0, 200) })); } catch {}
+      }
     })());
     return new Response("ok");
+  },
+  async scheduled(event, env, ctx) {
+    const { problems, healed } = await healthCheck(env);
+    if (problems.length || healed.length) await reportProblem(env, problems, healed);
   },
 };
