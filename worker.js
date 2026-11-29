@@ -797,10 +797,9 @@ async function cfImageRun(env, model, form) {
   return out;
 }
 
-async function hfImage(env, prompt, w, h) {
-  if (!env.HF_TOKEN) throw new Error("no hf");
+async function hfImageOnce(prompt, w, h, token) {
   const base = "https://black-forest-labs-flux-1-schnell.hf.space/gradio_api";
-  const hd = { Authorization: "Bearer " + env.HF_TOKEN, "Content-Type": "application/json" };
+  const hd = { "Content-Type": "application/json" }; if (token) hd.Authorization = "Bearer " + token;
   const r = await fetch(base + "/call/infer", { method: "POST", headers: hd, body: JSON.stringify({ data: [prompt.slice(0, 600), Math.floor(Math.random() * 1e6), true, w, h, 4] }) });
   if (!r.ok) throw new Error("hf " + r.status);
   const { event_id } = await r.json();
@@ -808,11 +807,15 @@ async function hfImage(env, prompt, w, h) {
   const txt = await t.text();
   const m = /event: complete\s+data: (\[.*\])/.exec(txt);
   if (!m) throw new Error("hf nocomplete");
-  const url = JSON.parse(m[1])[0] && JSON.parse(m[1])[0].url;
+  const url = (JSON.parse(m[1])[0] || {}).url;
   if (!url) throw new Error("hf nourl");
-  const ir = await fetch(url, { headers: { Authorization: "Bearer " + env.HF_TOKEN } });
+  const ir = await fetch(url, { headers: token ? { Authorization: "Bearer " + token } : {} });
   if (!ir.ok) throw new Error("hf img " + ir.status);
   return new Uint8Array(await ir.arrayBuffer());
+}
+async function hfImage(env, prompt, w, h) {
+  if (env.HF_TOKEN) { try { return await hfImageOnce(prompt, w, h, env.HF_TOKEN); } catch (e) { console.log("hf tok: " + e.message); } }
+  return hfImageOnce(prompt, w, h, "");
 }
 
 async function sendPhotoBytes(env, chatId, bytes, caption) {
@@ -1615,6 +1618,7 @@ async function handleSite(env, chatId, st, request, fromMenu) {
   const lk = `lastsite:${chatId}:${env.__cid || ""}`;
   let prevHtml = null;
   if (DEV_RE.test(request)) { try { const ls = await env.BOT_STATE.get(lk); if (ls) prevHtml = await env.BOT_STATE.get(`site:${ls}`); } catch {} }
+  try { await env.BOT_STATE.put(`lastreq:${chatId}:${env.__cid || ""}`, request, { expirationTtl: 86400 }); } catch {}
   const siteAck = await sendMsg(env, chatId, prevHtml ? "بطوّر الصفحة… ⏳" : "بجهز الموقع… ⏳");
   await noteAck(env, chatId, siteAck);
   let html, rep = { n: 0, fails: 0 };
@@ -1994,6 +1998,10 @@ async function routePlainText(env, chatId, st, text, opts) {
     const run = jl.find((j) => j.st === "run");
     if (run) { const mins = Math.max(0, Math.round((Date.now() - (run.t0 || Date.now())) / 60000)); await sendMsg(env, chatId, mins < 1 ? "لسه شغال عليه من أقل من دقيقة ⏳ هيظهرلك هنا أول ما يخلص." : `لسه شغال عليه بقاله ${mins} دقيقة ⏳ هيظهرلك هنا أول ما يخلص، ولو اتأخر عن 15 دقيقة هقولك إنه فشل.`); return null; }
     if (jl.length) { await sendMsg(env, chatId, "آخر مهمة في المحادثة دي خلصت، النتيجة في الرسالة اللي فوق. لو عايز تعيد المحاولة ابعت الطلب تاني."); return null; }
+  }
+  if (/^(جرّب|جرب|حاول|حاولي)\s*(تاني|تانى|مرة تانية|مره تانيه)\s*[.!؟?]*$/.test(text.trim())) {
+    const lr = await env.BOT_STATE.get(`lastreq:${chatId}:${env.__cid || ""}`);
+    if (lr) { await handleSite(env, chatId, st, lr, false); await putState(env, chatId, st); return null; }
   }
   const section = st.section;
   if (section) { st.section = null; }
@@ -2978,6 +2986,7 @@ export default {
       try {
         let bytes;
         if (b.model === "pollinations") { const r = await fetch(`${POLL_IMG}/${encodeURIComponent(b.prompt)}?width=768&height=768&nologo=true&seed=7`); if (!r.ok) throw new Error("poll " + r.status); bytes = new Uint8Array(await r.arrayBuffer()); }
+        else if (b.model === "hf") bytes = await hfImageOnce(b.prompt, 512, 512, b.tok ? env.HF_TOKEN : "");
         else if (/klein/.test(b.model)) { const fd = new FormData(); fd.append("prompt", b.prompt); fd.append("width", "768"); fd.append("height", "768"); bytes = await cfImageRun(env, b.model, fd); }
         else bytes = await cfImageRun(env, b.model, { prompt: b.prompt, steps: b.steps || 4 });
         return new Response(bytes, { headers: { "content-type": "image/jpeg", "x-ms": String(Date.now() - t0) } });
