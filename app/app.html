@@ -175,6 +175,7 @@ body{font-size:13.5px}
 .hero{padding:14px;border-radius:20px}.hero b{font-size:15px;margin:4px 0 11px}
 .btn{padding:8px 14px;font-size:12.5px;border-radius:12px;gap:6px;box-shadow:none}
 .sec{font-size:12.5px;margin:18px 4px 8px;font-weight:600}
+.tbw{overflow-x:auto;margin:6px 0}.tb{border-collapse:collapse;font-size:12.5px;width:100%}.tb th,.tb td{border:1px solid var(--line);padding:5px 8px;text-align:right}.tb th{color:var(--gold);font-weight:600}
 .tile{padding:11px 12px;min-height:76px;border-radius:16px}.tile b{font-size:13.5px;font-weight:600}.tile span{font-size:11px}
 .tile i svg{width:19px;height:19px}.tile i{margin-bottom:6px}
 .stat b{font-size:16px;min-height:22px}.stat span{font-size:10.5px}.stat{padding:8px 6px;border-radius:14px}
@@ -315,7 +316,9 @@ function ds(id,s){hap('medium');api('deal',{id:id,s:s}).then(loadWork)}
 
 var DEMO=/demo=1/.test(Q);
 function inl(t){return esc(t).replace(/&lt;(\/?)(b|i|code|pre)&gt;/g,'<$1$2>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s<)]+)/g,'<a href="$1">$1</a>')}
-function rich(t){return String(t==null?'':t).split('```').map(function(p,i){if(i%2===1){var c=p.replace(/^[a-zA-Z0-9+#-]*\n/,'').replace(/\n$/,'');return '<div class="code"><button class="cp" onclick="cpy(this)">نسخ</button><pre>'+esc(c)+'</pre></div>'}return inl(p.replace(/^\n+|\n+$/g,''))}).join('')}
+function rich(t){return String(t==null?'':t).split('```').map(function(p,i){if(i%2===1){var c=p.replace(/^[a-zA-Z0-9+#-]*\n/,'').replace(/\n$/,'');return '<div class="code"><button class="cp" onclick="cpy(this)">نسخ</button><pre>'+esc(c)+'</pre></div>'}return blk(p.replace(/^\n+|\n+$/g,''))}).join('')}
+function pv(s){return String(s||'').replace(/<[^>]*>/g,'').replace(/\*\*|`|^#+\s*/g,'').replace(/\|/g,' ').replace(/\s+/g,' ').trim().slice(0,90)}
+function blk(p){var L=p.split('\n'),o=[],i=0;while(i<L.length){var l=L[i];if(/^\s*\|.*\|\s*$/.test(l)){var rows=[];while(i<L.length&&/^\s*\|.*\|\s*$/.test(L[i])){if(!/^\s*\|[\s:|-]+\|\s*$/.test(L[i]))rows.push(L[i].trim().replace(/^\||\|$/g,'').split('|'));i++}o.push('<div class="tbw"><table class="tb">'+rows.map(function(r,ri){return '<tr>'+r.map(function(c){return '<'+(ri?'td':'th')+'>'+inl(c.trim())+'</'+(ri?'td':'th')+'>'}).join('')+'</tr>'}).join('')+'</table></div>');continue}var h=l.match(/^\s*#{1,6}\s+(.*)$/);if(h){o.push('<b>'+inl(h[1])+'</b>');i++;continue}var m=l.match(/^\s*[-*]\s+(.*)$/);if(m){o.push('• '+inl(m[1]));i++;continue}o.push(inl(l));i++}return o.join('\n')}
 function cpy(b){var t=b.parentNode.querySelector('pre').textContent;try{navigator.clipboard.writeText(t);b.textContent='اتنسخ ✓'}catch(e){var x=document.createElement('textarea');x.value=t;document.body.appendChild(x);x.select();try{document.execCommand('copy');b.textContent='اتنسخ ✓'}catch(_){}x.remove()}hap()}
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="http"]');if(a&&TG&&TG.openLink){e.preventDefault();TG.openLink(a.href)}});
 function fsz(n){if(!n)return '';return n>1048576?nf((n/1048576).toFixed(1))+' ميجا':nf(Math.max(1,Math.round(n/1024)))+' كيلو'}
@@ -351,7 +354,7 @@ function openSheet(){hap();var bg=document.createElement('div');bg.className='sh
  api('history').then(function(d){var hs={};(d.items||[]).forEach(function(e){hs[e.id]=e});var rows=OPEN.slice().reverse().map(function(t){return {id:t.id,title:t.title,h:hs[t.id],open:1}});(d.items||[]).forEach(function(e){if(!tabOf(e.id))rows.push({id:e.id,title:e.title,h:e,open:0})});
   var L=sh.querySelector('#shl');L.innerHTML='';if(!rows.length){L.innerHTML='<div class="empty">مفيش محادثات لسه</div>'}
   rows.slice(0,25).forEach(function(r){var run=running(r.id),un=CS[r.id]&&CS[r.id].unread;var el=document.createElement('div');el.className='sr'+(r.id===CID?' on':'');
-   el.innerHTML='<div class="m"><b>'+esc(r.title||'محادثة جديدة')+'</b><span>'+esc((r.h&&r.h.last)||'فاضية')+'</span></div><div class="st">'+(run?'<i class="dot run" style="display:inline-block"></i> شغّال':un?'<i class="dot ok" style="display:inline-block"></i> جديد':(r.h?esc(r.h.when):''))+'</div>'+(r.open&&OPEN.length>1?'<button class="x">'+ic('x',16)+'</button>':'');
+   el.innerHTML='<div class="m"><b>'+esc(r.title||'محادثة جديدة')+'</b><span>'+esc(pv(r.h&&r.h.last)||'فاضية')+'</span></div><div class="st">'+(run?'<i class="dot run" style="display:inline-block"></i> شغّال':un?'<i class="dot ok" style="display:inline-block"></i> جديد':(r.h?esc(r.h.when):''))+'</div>'+(r.open&&OPEN.length>1?'<button class="x">'+ic('x',16)+'</button>':'');
    var tm=null;el.onclick=function(){bg.remove();openC(r.id,r.title)};
    var x=el.querySelector('.x');if(x)x.onclick=function(e){e.stopPropagation();dropTab(r.id);el.remove()};
    var lp=function(){var f=function(){api('del',{id:r.id}).then(function(){dropTab(r.id);el.remove()})};if(TG&&TG.showConfirm)TG.showConfirm('أحذف المحادثة نهائياً؟ مش هتقدر ترجعها.',function(ok){if(ok)f()});else if(confirm('أحذف نهائياً؟'))f()};
