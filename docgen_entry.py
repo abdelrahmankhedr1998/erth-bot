@@ -16,6 +16,18 @@ def main() -> None:
         return _orig(chat_id, text, *a, **k)
 
     bot.api.send_message = quiet
+
+    _send_document = bot.api.send_document
+
+    def loud_document(chat_id, filename, data, *a, **k):
+        res = _send_document(chat_id, filename, data, *a, **k)
+        try:
+            print(f"DELIVERED_MESSAGE_ID={res.get('message_id')} FILE={filename}", flush=True)
+        except Exception:
+            print(f"DELIVERED_RAW={str(res)[:300]}", flush=True)
+        return res
+
+    bot.api.send_document = loud_document
     p = argparse.ArgumentParser()
     p.add_argument("--chat-id", type=int, required=True)
     p.add_argument("--kind", required=True, choices=["pdf", "xlsx", "docx", "stickers"])

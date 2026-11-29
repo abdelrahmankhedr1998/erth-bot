@@ -393,7 +393,11 @@ async function handleDocument(env, chatId, st, kind, request, fromMenu) {
     return;
   }
   const ok = await dispatchDocJob(env, chatId, kind, request);
-  await sendMsg(env, chatId, ok ? "جاري تجهيز الملف… ⏳ هيوصلك هنا خلال دقيقة." : ERROR_TEXT);
+  const ack = await sendMsg(env, chatId, ok ? "جاري تجهيز الملف… ⏳ هيوصلك هنا خلال دقيقة." : ERROR_TEXT);
+  const ackId = ack && ack.result && ack.result.message_id;
+  if (ok && ackId) {
+    try { await env.BOT_STATE.put(`docgen:ack:${chatId}`, String(ackId)); } catch (e) {}
+  }
   if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb(kind));
 }
 
