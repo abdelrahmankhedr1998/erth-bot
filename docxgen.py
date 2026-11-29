@@ -50,7 +50,6 @@ def _set_rtl_paragraph(para) -> None:
     bidi = OxmlElement("w:bidi")
     bidi.set(qn("w:val"), "1")
     ppr.append(bidi)
-    para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
 
 def _style_run(run, *, arabic: bool, bold: bool = False, size: float = 12,
