@@ -270,6 +270,10 @@ const POOL = [
   { id: "cf33", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", mt) },
   { id: "cfm", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/mistralai/mistral-small-3.1-24b-instruct", mt) },
   { id: "groq3", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "allam-2-7b", m, mt) },
+  { id: "nvidia", key: "NVIDIA_API_KEY", run: (env, m, mt) => oaiChat("https://integrate.api.nvidia.com/v1/chat/completions", env.NVIDIA_API_KEY, "nvidia/nemotron-3-ultra-550b-a55b", m, mt) },
+  { id: "zai", key: "ZAI_API_KEY", run: (env, m, mt) => oaiChat("https://api.z.ai/api/paas/v4/chat/completions", env.ZAI_API_KEY, "glm-4.7-flash", m, (mt || MAX_REPLY_TOKENS) * 2, { thinking: { type: "disabled" } }) },
+  { id: "nous", key: "NOUS_API_KEY", run: (env, m, mt) => oaiChat("https://inference-api.nousresearch.com/v1/chat/completions", env.NOUS_API_KEY, "tencent/hy4-flash:free", m, mt) },
+  { id: "cohere", key: "COHERE_API_KEY", run: (env, m, mt) => oaiChat("https://api.cohere.ai/compatibility/v1/chat/completions", env.COHERE_API_KEY, "command-a-03-2025", m, mt) },
   { id: "@extra" },
   { id: "cfs", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-4-scout-17b-16e-instruct", mt) },
 ];
