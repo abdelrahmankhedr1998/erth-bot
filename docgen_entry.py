@@ -223,13 +223,15 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
                    "import arabic_reshaper as _AR\nfrom bidi.algorithm import get_display as _GD\n_RS = _AR.reshape\n"
                    "import sys as _sys, types as _ty\n_m1 = _ty.ModuleType('arabic_reshaper'); _m1.reshape = lambda t, *a, **k: t; _m1.ArabicReshaper = lambda *a, **k: _ty.SimpleNamespace(reshape=lambda t: t); _sys.modules['arabic_reshaper'] = _m1\n"
                    "_m2 = _ty.ModuleType('bidi'); _m3 = _ty.ModuleType('bidi.algorithm'); _m3.get_display = lambda t, *a, **k: t; _m2.algorithm = _m3; _m2.get_display = _m3.get_display; _m1.__version__ = '3.1.0'; _sys.modules['bidi'] = _m2; _sys.modules['bidi.algorithm'] = _m3\n"
+                   "import os as _os\n_FD = _os.path.join(matplotlib.get_data_path(), 'fonts', 'ttf')\n"
+                   "def _ff(self, prop, *a, **k):\n    try:\n        w = _fm.FontProperties._from_any(prop).get_weight()\n        b = (w in ('bold', 'semibold', 'heavy', 'extra bold', 'black')) or (isinstance(w, (int, float)) and w >= 600)\n    except Exception:\n        b = False\n    return _os.path.join(_FD, 'DejaVuSans-Bold.ttf' if b else 'DejaVuSans.ttf')\n"
+                   "_fm.FontManager.findfont = _ff\n"
                    "_orig = _mt.Text.set_text\n"
                    "def _st(self, s):\n    _orig(self, _shape(s) if isinstance(s, str) else s)\n"
                    "_mt.Text.set_text = _st\n"
                    "def ar(t):\n    return str(t)\n"
                    % (path, out_dir))
             fh.write(pre + code + "\n")
-            if payload.get("name") == "sales.csv": print("DBGCODE_BEGIN\n" + code + "\nDBGCODE_END", flush=True)
         try:
             p = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=120, cwd=work)
             out, err, rc = p.stdout, p.stderr, p.returncode
