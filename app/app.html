@@ -414,5 +414,5 @@ document.getElementById('inp').addEventListener('input',function(){this.style.he
 document.getElementById('inp').addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendT()}});
 hydrate();loadHome();var PM=/[?&]p=(\w+)/.exec(Q);if(PM)show(PM[1]);var WM=/[?&]w=(\w+)/.exec(Q);if(WM){WS=WM[1];wsel()}
 if(/[?&]autocall=1/.test(Q)&&!DEMO){setInterval(function(){var c=CALL;document.title=c?JSON.stringify({s:c.ov.querySelector('.stt').textContent,n:c.n,v:c.voiced,fl:+c.floor.toFixed(4),stg:window.STG,lat:window.LAT,r:window.LASTR,e:window.LASTE,l:c.ov.querySelector('.cp2').textContent}):'nocall'},500)}
-if(/[?&]autocall=1/.test(Q)&&!DEMO)setTimeout(function(){show('chat');setTimeout(startCall,1500)},1500);
+if(/[?&]autocall=1/.test(Q))setTimeout(function(){show('chat');setTimeout(startCall,1500)},1500);
 </script></body></html>
