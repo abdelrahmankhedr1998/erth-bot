@@ -1193,7 +1193,25 @@ async function handleCallback(env, cb) {
 // ----------------------------------------------------------------- routing
 
 // returns reply text to send, or null when a handler already answered
+async function llmToken(env, exp) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("llmcode:" + exp));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function handleAnalyze(env, chatId, st, file, request) {
+  const exp = Date.now() + 15 * 60e3;
+  const ok = await dispatchDocJob(env, chatId, "analyze", JSON.stringify({ file_id: file.file_id, name: file.name, request: request.slice(0, 600), exp, tok: await llmToken(env, exp), api: "https://erth-bot.erth-bot.workers.dev/llm/code" }));
+  const ack = await sendMsg(env, chatId, ok ? "بحلل الملف… ⏳ هيوصلك الرد والملفات هنا خلال دقيقة أو اتنين." : ERROR_TEXT);
+  if (ok) await noteAck(env, chatId, ack);
+}
+
 async function routePlainText(env, chatId, st, text, opts) {
+  if (st.pendingFile && !(opts && opts.voice)) {
+    const pf = st.pendingFile; st.pendingFile = null;
+    if (Date.now() - pf.at < 15 * 60e3) { await handleAnalyze(env, chatId, st, pf, text); await putState(env, chatId, st); return null; }
+    await putState(env, chatId, st);
+  }
   const section = st.section;
   if (section) { st.section = null; }
   switch (section) {
@@ -1343,6 +1361,23 @@ async function handleMessage(env, msg) {
   }
   if (msg.video && st.section === "stickers") { await handleStickerMedia(env, chatId, st, msg.video.file_id, "animated", ".mp4"); return; }
   if ((msg.voice || msg.video_note)) { await handleVoice(env, chatId, st, msg.voice || msg.video_note); return; }
+  if (msg.document) {
+    const nm = String(msg.document.file_name || "file");
+    const okExt = /\.(csv|tsv|xlsx|xlsm|json|txt|docx|pdf|md)$/i.test(nm);
+    const cap = (msg.caption || "").trim();
+    if (!okExt || (msg.document.file_size || 0) > 15 * 1024 * 1024) {
+      await sendMsg(env, chatId, "بقدر أحلل ملفات CSV وإكسل وJSON وتكست ووورد وPDF (لحد 15 ميجا). الملف ده مش من دول 🙏");
+      return;
+    }
+    if (!cap) {
+      st.pendingFile = { file_id: msg.document.file_id, name: nm, at: Date.now() };
+      await putState(env, chatId, st);
+      await sendMsg(env, chatId, "استلمت الملف ✅ عايزني أعمل بيه إيه؟ (مثلاً: لخصلي الأرقام، نضّف البيانات، اعملي رسم بياني)");
+      return;
+    }
+    await handleAnalyze(env, chatId, st, { file_id: msg.document.file_id, name: nm }, cap);
+    return;
+  }
   if (msg.audio) { await sendMsg(env, chatId, "ده ملف صوتي، ابعتهولي كفويس نوت (سجلها من المايك) عشان أقدر أسمعها 🎤"); return; }
   if (!text) return;
 
@@ -1606,6 +1641,12 @@ export default {
       const st = await getState(env, cid);
       const au = cap.find((c) => c.method === "sendAudio" || c.method === "sendPhoto");
       return Response.json({ ms: Date.now() - t0, sent: cap.filter((c) => c.method !== "sendChatAction").map((c) => ({ m: c.method, text: c.body.text || c.body.caption })), audio: au ? au.audio : null, last_user: (st.history || []).filter((m) => m.role === "user").slice(-1)[0]?.content, history_len: (st.history || []).length });
+    }
+    if (url.pathname === "/llm/code" && request.method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      if (!b.exp || Date.now() > b.exp || b.tok !== (await llmToken(env, b.exp)) || !Array.isArray(b.messages) || JSON.stringify(b.messages).length > 30000) return new Response("forbidden", { status: 403 });
+      try { return Response.json({ text: await complete(meterEnv(env, ctx), b.messages, { maxTokens: 3500 }) }); }
+      catch (e) { return Response.json({ error: "busy" }, { status: 503 }); }
     }
     if (url.pathname === "/stt/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const bytes = new Uint8Array(await request.arrayBuffer());
