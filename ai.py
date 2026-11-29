@@ -94,9 +94,16 @@ class ChatPrefs:
         self.mode = mode
         self.history: list[dict] = []
         self.section: str | None = None  # active menu section, if any
+        self.summary = ""  # durable memory: rolling summary of older context
+        self._compacting = False
 
     def to_json(self) -> dict:
-        return {"mode": self.mode, "history": self.history[-MAX_HISTORY:], "section": self.section}
+        return {
+            "mode": self.mode,
+            "history": self.history[-MAX_HISTORY:],
+            "section": self.section,
+            "summary": self.summary,
+        }
 
     @classmethod
     def from_json(cls, data: dict) -> "ChatPrefs":
@@ -105,6 +112,8 @@ class ChatPrefs:
         prefs.history = [m for m in history if m.get("role") in ("user", "assistant") and m.get("content")][-MAX_HISTORY:]
         section = data.get("section")
         prefs.section = section if isinstance(section, str) else None
+        summary = data.get("summary")
+        prefs.summary = summary if isinstance(summary, str) else ""
         return prefs
 
 
@@ -229,36 +238,75 @@ def _pollinations_chat(messages: list[dict]) -> str:
     return text
 
 
-def chat(chat_id: int, user_text: str) -> str:
-    prefs = prefs_for(chat_id)
-    system = SYSTEM_PROMPTS.get(prefs.mode, SYSTEM_PROMPTS[DEFAULT_MODE])
-    messages = [{"role": "system", "content": system}] + prefs.history + [{"role": "user", "content": user_text}]
+def _complete(messages: list[dict], chat_id: int | None = None) -> str:
+    """Try every chat provider in order; return the first successful reply."""
     providers = []
     if _openrouter_key():
         providers.append(("openrouter", lambda: _openrouter_chat(messages, CHAT_MODELS)))
     if any(_cloudflare_key()):
         providers.append(("cloudflare", lambda: _cloudflare_chat(messages)))
     providers.append(("pollinations", lambda: _pollinations_chat(messages)))
-    reply = None
     quota_seen = False
     for name, call in providers:
         try:
             reply = call()
-            if name != "openrouter":
+            if chat_id is not None and name != "openrouter":
                 log.info("chat route=%s chat_id=%s", name, chat_id)
-            break
+            return reply
         except QuotaError:
             quota_seen = True
             log.warning("chat provider %s quota exhausted", name)
         except Exception as exc:
             log.warning("chat provider %s failed: %s", name, exc)
-    if reply is None:
-        if quota_seen:
-            raise QuotaError("all providers quota exhausted")
-        raise AIError("all providers failed")
+    if quota_seen:
+        raise QuotaError("all providers quota exhausted")
+    raise AIError("all providers failed")
+
+
+COMPACT_EVERY = 6  # messages evicted into the summary at a time
+
+_SUMMARY_PROMPT = (
+    "دي ذاكرتك الحالية عن صاحبك من محادثاتكم السابقة، ومعاها آخر رسايل بينكم. "
+    "حدّث الذاكرة: اكتب ملخص قصير جدًا (٥ سطور بالكتير) بالعامية المصرية، فيه بس "
+    "الحاجات اللي تستاهل تتفتكر بعدين: اسمه، شغله، أصحابه، مشاريعه، تفضيلاته، "
+    "أي التزامات أو مواعيد اتقالت. متكتبش تفاصيل عابرة ولا ردودك انت. "
+    "لو مفيش حاجة جديدة تستاهل، رجّع الذاكرة زي ما هي. اكتب الملخص بس من غير أي مقدمة.\n\n"
+    "الذاكرة الحالية:\n{summary}\n\nآخر رسايل:\n{convo}"
+)
+
+
+def _compact_async(prefs: ChatPrefs, evicted: list[dict]) -> None:
+    """Fold evicted messages into the durable summary. Best-effort, never raises."""
+    try:
+        convo = "\n".join(
+            ("هو: " if m["role"] == "user" else "انت: ") + m["content"][:300] for m in evicted
+        )
+        prompt = _SUMMARY_PROMPT.replace("{summary}", prefs.summary or "(فاضية)") .replace("{convo}", convo)
+        updated = _complete([{"role": "user", "content": prompt}])
+        if updated and updated.strip():
+            prefs.summary = updated.strip()[-1500:]
+    except Exception as exc:
+        log.warning("memory compaction failed: %s", exc)
+    finally:
+        prefs._compacting = False
+
+
+def chat(chat_id: int, user_text: str) -> str:
+    prefs = prefs_for(chat_id)
+    system = SYSTEM_PROMPTS.get(prefs.mode, SYSTEM_PROMPTS[DEFAULT_MODE])
+    if prefs.summary:
+        system += "\n\nاللي فاكره عنه من قبل كده: " + prefs.summary
+    messages = [{"role": "system", "content": system}] + prefs.history + [{"role": "user", "content": user_text}]
+    reply = _complete(messages, chat_id)
     prefs.history.append({"role": "user", "content": user_text})
     prefs.history.append({"role": "assistant", "content": reply})
-    prefs.history = prefs.history[-MAX_HISTORY:]
+    if len(prefs.history) > MAX_HISTORY and not prefs._compacting:
+        evicted = prefs.history[:-MAX_HISTORY]
+        prefs.history = prefs.history[-MAX_HISTORY:]
+        prefs._compacting = True
+        threading.Thread(target=_compact_async, args=(prefs, evicted), daemon=True).start()
+    else:
+        prefs.history = prefs.history[-MAX_HISTORY:]
     return reply
 
 

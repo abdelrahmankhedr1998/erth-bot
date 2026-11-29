@@ -1,8 +1,8 @@
 """Small JSON state store that survives GitHub Actions restarts.
 
 The bot process dies every ~6 hours (job time limit) and a fresh runner starts.
-State (update offset + per-chat prefs) is committed to the `state` branch of this
-repo through the GitHub contents API, so the next run picks up where this one left.
+State (update offset + per-chat prefs) is committed to the `state` branch of a
+PRIVATE repo through the GitHub contents API, so the next run picks up where this one left.
 
 Outside Actions (local runs) state lives in a plain local file instead.
 """
@@ -22,7 +22,7 @@ log = logging.getLogger("aibot.state")
 
 STATE_FILE = os.environ.get("STATE_FILE", "state.json")
 STATE_BRANCH = "state"
-REPO = os.environ.get("GITHUB_REPOSITORY", "")  # e.g. "stickerbot-instinct/sticker-bot"
+REPO = os.environ.get("GH_STATE_REPO") or os.environ.get("GITHUB_REPOSITORY", "")  # private state repo
 TOKEN = os.environ.get("GH_STATE_TOKEN", "")
 API = "https://api.github.com"
 

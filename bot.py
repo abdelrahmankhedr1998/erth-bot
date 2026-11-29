@@ -664,10 +664,9 @@ def dispatch(update: dict) -> None:
 
 
 def sync_users_to_state() -> None:
-    # Privacy: the state branch is world-readable with the repo, so persist only
-    # mode and section - never chat history or message content.
+    # State lives in a PRIVATE repo (GH_STATE_REPO), so full prefs incl. memory are safe.
     for chat_id, prefs in ai.PREFS.items():
-        state.set_user(chat_id, {"mode": prefs.mode, "section": prefs.section})
+        state.set_user(chat_id, prefs.to_json())
 
 
 def restore_users_from_state() -> None:
