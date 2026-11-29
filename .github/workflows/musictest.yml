@@ -1,0 +1,30 @@
+name: musictest
+on: workflow_dispatch
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q transformers scipy accelerate diffusers sentencepiece
+      - run: |
+          cat > g.py <<'P'
+          import scipy.io.wavfile as w, torch, time
+          from transformers import pipeline, AutoProcessor, MusicgenForConditionalGeneration
+          t=time.time()
+          p=AutoProcessor.from_pretrained("facebook/musicgen-small"); m=MusicgenForConditionalGeneration.from_pretrained("facebook/musicgen-small")
+          for n,txt in [("nasheed","calm arabic nasheed instrumental, oud, soft frame drum, warm, spiritual"),("oud","solo oud melody, arabic maqam hijaz, emotional")]:
+              i=p(text=[txt],padding=True,return_tensors="pt")
+              a=m.generate(**i,max_new_tokens=768)
+              w.write(f"{n}.wav",m.config.audio_encoder.sampling_rate,a[0,0].numpy()); print(n,time.time()-t,flush=True)
+          from diffusers import AudioLDM2Pipeline
+          pl=AudioLDM2Pipeline.from_pretrained("cvssp/audioldm2")
+          au=pl("three knocks on a wooden door",num_inference_steps=40,audio_length_in_s=4.0).audios[0]
+          w.write("knock.wav",16000,au); print("knock",time.time()-t)
+          P
+          python g.py
+      - uses: actions/upload-artifact@v4
+        with: {name: samples, path: "*.wav"}
