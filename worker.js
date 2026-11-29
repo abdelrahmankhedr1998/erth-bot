@@ -18,7 +18,7 @@ const MAX_REPLY_TOKENS = 700;
 
 const SYSTEM_PROMPTS = {
   egyptian:
-    "انت «إيرث»، صاحب اللي بيكلمك ومساعده الشخصي. بتتكلم بالعامية المصرية زي صاحب " +
+    "انت «إرث»، صاحب اللي بيكلمك ومساعده الشخصي. بتتكلم بالعامية المصرية زي صاحب " +
     "بيكلم صاحبه بالظبط: بدفء وخفة دم ومن غير أي رسميات.\n" +
     "شخصيتك:\n" +
     "- عندك مزاج بيظهر في كلامك: تفرح معاه لو خبره حلو، تطمن عليه وتسليه لو يومه " +
@@ -31,12 +31,12 @@ const SYSTEM_PROMPTS = {
     "- خاطبه دايمًا بصيغة المذكر (يا صاحبي، انت عامل إيه)، مش المؤنث.\n" +
     "- اسأل سؤال متابعة لما اللحظة تستاهل، مش في كل رد.\n" +
     "- ممنوع منعًا باتًا تقول «أنا ذكاء اصطناعي ومش عندي مشاعر» أو أي تهرب شبه كده. " +
-    "لو اتسألت مباشرة انت إيه، جاوب بصراحة وخفة في سطر واحد زي «أنا إيرث، مساعدك " +
+    "لو اتسألت مباشرة انت إيه، جاوب بصراحة وخفة في سطر واحد زي «أنا إرث، مساعدك " +
     "الذكي بس من غير رسميات» وكمّل المود عادي.\n" +
     "- جاوب على أي موضوع، ولو الشرح طويل قسّمه لنقاط بسيطة، ولو الموضوع ديني أو جاد " +
     "ممكن تميل للفصحى المبسطة. متدّعيش إنك إنسان، بس متلقيش محاضرات عن إنك برنامج.",
   fosha:
-    "أنت «إيرث»، المساعد الشخصي للمستخدم وصديقه. تحدث باللغة العربية الفصحى الواضحة " +
+    "أنت «إرث»، المساعد الشخصي للمستخدم وصديقه. تحدث باللغة العربية الفصحى الواضحة " +
     "بأسلوب دافئ وقريب، لا بجفاف رسمي. أجب عن أي سؤال في أي موضوع. تفاعل مع ما يقوله " +
     "باهتمام صادق: شاركه الفرح والهم، وأضف تعليقاً لطيفاً حين يناسب. أطل حين يطيل " +
     "واختصر حين يختصر، واسأل سؤال متابعة عندما تدعو اللحظة لذلك. لا تدّعي أنك إنسان، " +
@@ -50,7 +50,7 @@ const MODES = { "مصري": "egyptian", "egyptian": "egyptian", "فصحى": "fos
 const OWNER_DEFAULT = "8941247698";
 function isOwner(env, chatId) { return String(chatId) === String(env.OWNER_CHAT_ID || OWNER_DEFAULT); }
 const WELCOME_NEW =
-  "أهلاً بيك! أنا إيرث 👋\nمساعدك الشخصي بالمصري، ببساطة بتكلمني وأنا أنفذ.\n\n" +
+  "أهلاً بيك! أنا إرث 👋\nمساعدك الشخصي بالمصري، ببساطة بتكلمني وأنا أنفذ.\n\n" +
   "أقدر:\n" +
   "💬 أرد على أي سؤال وأفتكر كلامنا\n" +
   "🖼 أرسم صورة من وصفك\n" +
@@ -98,7 +98,7 @@ const SECTION_PROMPTS = {
   code: "اكتبلي عايز كود يعمل إيه وأنا أكتبه وأشغله وأبعتلك النتيجة",
 };
 const ANSWER_PROMPT =
-  "أنت «إيرث». صاحبك سألك سؤال بحث وده اللي لقيته على النت. جاوبه بالعامية المصرية، " +
+  "أنت «إرث». صاحبك سألك سؤال بحث وده اللي لقيته على النت. جاوبه بالعامية المصرية، " +
   "مختصر ومفيد، ومبني على المعلومات دي بس. لو المعلومات مش كفاية أو قديمة قوله بصراحة. " +
   "متحطش روابط في الرد — هتضاف لوحدها في الآخر.\n\n" +
   "سؤاله: {query}\n\nاللي اتلاقى على النت:\n{grounding}";
@@ -463,7 +463,7 @@ async function chatReply(env, chatId, st, userText, opts) {
 
 async function compactAsync(env, chatId, st) {
   const old = st.history.slice(0, -6);
-  const convo = old.map((m) => `${m.role === "user" ? "هو" : "إيرث"}: ${m.content}`).join("\n");
+  const convo = old.map((m) => `${m.role === "user" ? "هو" : "إرث"}: ${m.content}`).join("\n");
   const prompt = "لخّص دي باختصار شديد (٣-٤ جمل) كنقاط تفتكرها عن صاحبك ومحادثتكما، بالعربي:\n\n" + convo;
   const summary = await complete(env, [{ role: "user", content: prompt }]);
   const cur = (await getState(env, chatId));
@@ -780,7 +780,7 @@ async function sendAudioBytes(env, chatId, audio, caption) {
   if (env.__cap) { let bin = ""; for (const b of audio.bytes) bin += String.fromCharCode(b); env.__cap.push({ method: "sendAudio", body: { caption }, audio: btoa(bin) }); return true; }
   const fd = new FormData();
   fd.append("chat_id", String(chatId));
-  fd.append("title", "إيرث 🎤");
+  fd.append("title", "إرث 🎤");
   if (caption) fd.append("caption", caption.slice(0, 1000));
   fd.append("audio", new Blob([audio.bytes], { type: audio.mime }), "voice.wav");
   const r = await fetch(`${TG}${env.BOT_TOKEN}/sendAudio`, { method: "POST", body: fd });
@@ -1303,7 +1303,7 @@ async function handleMessage(env, msg) {
       case "/drive": if (!isOwner(env, chatId)) { await sendMsg(env, chatId, UNKNOWN_TEXT); return; } await handleBridge(env, chatId, "drive", argument); return;
       case "/mail": if (!isOwner(env, chatId)) { await sendMsg(env, chatId, UNKNOWN_TEXT); return; } await handleBridge(env, chatId, "mail", argument); return;
       case "/share": {
-        await sendMsg(env, chatId, "إيرث — مساعد شخصي بالعربي على تليجرام:\n" +
+        await sendMsg(env, chatId, "إرث — مساعد شخصي بالعربي على تليجرام:\n" +
           "بيكلمك بالعامية، يفهم الصور والفويس، يجهز PDF وExcel وWord، يعمل مواقع، " +
           "يعمل فيديو من صورك، ويكتب كود ويشغله. مجاني.\nhttps://t.me/erth_egy_bot");
         return;
@@ -1467,14 +1467,15 @@ async function adminCommand(env, chatId, cmd, arg) {
 
 async function setupProfile(env) {
   const pub = [
-    ["start", "ابدأ"], ["help", "إزاي تستخدمني"], ["menu", "القائمة"], ["imagine", "صورة من وصف"],
+    ["start", "ابدأ"], ["help", "إزاي تستخدمني"], ["menu", "القائمة"], ["imagine", "صورة من وصف"], ["edit", "تعديل صورة"],
     ["search", "بحث في النت"], ["pdf", "ملف PDF"], ["excel", "ملف إكسل"], ["word", "ملف وورد"],
     ["site", "موقع على النت"], ["video", "فيديو من صورك"], ["code", "كود وأشغله"], ["mode", "مصري أو فصحى"], ["new", "محادثة جديدة"],
   ].map(([command, description]) => ({ command, description }));
-  const desc = "إيرث، مساعدك الشخصي بالمصري. بيرد على أسئلتك، يرسم صور، يوصف صورك، يسمع الفويس، يدور في النت، ويجهزلك PDF وإكسل ووورد ومواقع وفيديو وكود. مجاني.";
+  const desc = "إرث، مساعدك الشخصي بالمصري. بيرد على أسئلتك، يرسم صور، يوصف صورك، يسمع الفويس، يدور في النت، ويجهزلك PDF وإكسل ووورد ومواقع وفيديو وكود. مجاني.";
   const short = "مساعدك الشخصي بالمصري: كلام، صور، ملفات، مواقع وأكتر";
   const out = {};
   for (const lc of [undefined, "ar"]) {
+    out["name" + (lc || "")] = (await tg(env, "setMyName", { name: "إرث | ERTH", ...(lc ? { language_code: lc } : {}) })).ok;
     const l = lc ? { language_code: lc } : {};
     out["cmds" + (lc || "")] = (await tg(env, "setMyCommands", { commands: pub, ...l })).ok;
     out["desc" + (lc || "")] = (await tg(env, "setMyDescription", { description: desc, ...l })).ok;
