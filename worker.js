@@ -152,14 +152,55 @@ async function tgFileBytes(env, fileId) {
 
 // ----------------------------------------------------------------- memory (KV)
 
+const EMPTY_STATE = () => ({ mode: DEFAULT_MODE, history: [], section: null, summary: "", stickers: [] });
+
+function chatStub(env, chatId) { return env.CHAT.get(env.CHAT.idFromName(String(chatId))); }
+
 async function getState(env, chatId) {
+  if (env.CHAT) {
+    try {
+      const r = await chatStub(env, chatId).fetch("https://do/get");
+      const j = await r.json();
+      if (j) return j;
+    } catch (e) { console.log("do get: " + e.message); }
+  }
   const raw = await env.BOT_STATE.get(`chat:${chatId}`, "json");
-  return raw || { mode: DEFAULT_MODE, history: [], section: null, summary: "", stickers: [] };
+  return raw || EMPTY_STATE();
 }
 
 async function putState(env, chatId, st) {
   st.history = (st.history || []).slice(-MAX_HISTORY);
+  if (env.CHAT) {
+    try {
+      const r = await chatStub(env, chatId).fetch("https://do/put", { method: "POST", body: JSON.stringify(st) });
+      if (r.ok) return;
+    } catch (e) { console.log("do put: " + e.message); }
+  }
   await env.BOT_STATE.put(`chat:${chatId}`, JSON.stringify(st));
+}
+
+// Durable Object: one per chat. Strongly consistent state + a fair FIFO turn lock.
+export class ChatDO {
+  constructor(state) { this.s = state; this.tail = Promise.resolve(); this.rel = {}; }
+  async fetch(req) {
+    const p = new URL(req.url).pathname;
+    if (p === "/get") return Response.json((await this.s.storage.get("st")) || null);
+    if (p === "/put") { await this.s.storage.put("st", await req.json()); return new Response("ok"); }
+    if (p === "/del") { await this.s.storage.deleteAll(); return new Response("ok"); }
+    if (p === "/acquire") {
+      const token = crypto.randomUUID();
+      const prev = this.tail;
+      let done; const mine = new Promise((r) => { done = r; });
+      this.tail = prev.then(() => mine);
+      const free = () => { if (this.rel[token]) { delete this.rel[token]; done(); } };
+      this.rel[token] = free;
+      setTimeout(free, 90000);
+      await prev;
+      return Response.json({ token });
+    }
+    if (p === "/release") { const { token } = await req.json(); if (this.rel[token]) this.rel[token](); return new Response("ok"); }
+    return new Response("nf", { status: 404 });
+  }
 }
 
 // ----------------------------------------------------------------- LLM
@@ -516,12 +557,23 @@ async function handleVision(env, chatId, st, photo, caption) {
 
 // ----------------------------------------------------------------- per-chat ordering
 const CHAT_LOCKS = new Map();
-function withChatLock(id, fn) {
+function localLock(id, fn) {
   const prev = CHAT_LOCKS.get(id) || Promise.resolve();
   const next = prev.catch(() => {}).then(fn);
   CHAT_LOCKS.set(id, next);
   next.finally(() => { if (CHAT_LOCKS.get(id) === next) CHAT_LOCKS.delete(id); }).catch(() => {});
   return next;
+}
+async function withChatLock(env, id, fn) {
+  if (!env.CHAT) return localLock(id, fn);
+  let token = null;
+  const stub = chatStub(env, id);
+  try {
+    const r = await Promise.race([stub.fetch("https://do/acquire"), new Promise((_, rej) => setTimeout(() => rej(new Error("lock wait")), 40000))]);
+    token = (await r.json()).token;
+  } catch (e) { console.log("lock: " + e.message); }
+  try { return await fn(); }
+  finally { if (token) { try { await stub.fetch("https://do/release", { method: "POST", body: JSON.stringify({ token }) }); } catch {} } }
 }
 
 // ----------------------------------------------------------------- voice
@@ -1415,7 +1467,7 @@ export default {
       const msg = { chat: { id: b.chat_id }, text: b.text, ...(b.extra || {}) };
       try { if (b.callback) await handleCallback(denv, { id: "x", data: b.callback, message: { chat: { id: b.chat_id } }, from: { id: b.chat_id } }); else await handleMessage(denv, msg); }
       catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
-      if (b.cleanup) { for (const k of ["chat:" + b.chat_id]) await env.BOT_STATE.delete(k); }
+      if (b.cleanup) { await env.BOT_STATE.delete("chat:" + b.chat_id); if (env.CHAT) await chatStub(env, b.chat_id).fetch("https://do/del"); }
       return Response.json(cap.filter((c) => c.method !== "sendChatAction" && c.method !== "answerCallbackQuery").map((c) => ({ m: c.method, text: c.body.text || c.body.caption || c.body.photo, kb: c.body.reply_markup ? c.body.reply_markup.inline_keyboard.map((r) => r.map((x) => x.text).join(" | ")) : undefined })));
     }
     if (url.pathname === "/dry/voice" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
@@ -1424,7 +1476,7 @@ export default {
       const cap = [];
       const denv = new Proxy(env, { get(t, p) { return p === "__cap" ? cap : p === "__voice" ? bytes : t[p]; } });
       const t0 = Date.now();
-      await withChatLock(String(cid), async () => {
+      await withChatLock(env, String(cid), async () => {
         try { await handleMessage(denv, { chat: { id: cid }, voice: { file_id: "dry" } }); } catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
       });
       const st = await getState(env, cid);
@@ -1494,7 +1546,7 @@ export default {
     let update;
     try { update = await request.json(); } catch { return new Response("bad json", { status: 400 }); }
     const lockId = String(update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? "x");
-    ctx.waitUntil(withChatLock(lockId, async () => {
+    ctx.waitUntil(withChatLock(env, lockId, async () => {
       try {
         if (update.message) await handleMessage(env, update.message);
         else if (update.callback_query) await handleCallback(env, update.callback_query);
