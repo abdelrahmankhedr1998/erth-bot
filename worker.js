@@ -47,13 +47,42 @@ const SYSTEM_PROMPTS = {
 const DEFAULT_MODE = "egyptian";
 const MODES = { "مصري": "egyptian", "egyptian": "egyptian", "فصحى": "fosha", "fosha": "fosha", "فصحه": "fosha" };
 
-const WELCOME = "أنا إيرث، صاحبك ومساعدك 👋 اكتبلي أي حاجة، أو اختار قسم:";
+const OWNER_DEFAULT = "8941247698";
+function isOwner(env, chatId) { return String(chatId) === String(env.OWNER_CHAT_ID || OWNER_DEFAULT); }
+const WELCOME_NEW =
+  "أهلاً بيك! أنا إيرث 👋\nمساعدك الشخصي بالمصري، ببساطة بتكلمني وأنا أنفذ.\n\n" +
+  "أقدر:\n" +
+  "💬 أرد على أي سؤال وأفتكر كلامنا\n" +
+  "🖼 أرسم صورة من وصفك\n" +
+  "📷 أوصفلك أي صورة تبعتها\n" +
+  "🎤 أسمع الفويس وأرد بصوتي\n" +
+  "🔍 أدور في النت وأجيبلك الأحدث\n" +
+  "📄 أجهزلك PDF وإكسل ووورد\n" +
+  "🌐 أعمل موقع وأديك لينكه\n" +
+  "🎬 أعمل فيديو من صورك\n" +
+  "💻 أكتب كود وأشغله\n\n" +
+  "اختار حاجة من تحت أو اكتبلي على طول:";
+const WELCOME = "أهلاً بيك تاني 👋 اكتبلي أي حاجة أو اختار من القائمة:";
+const HELP_TEXT =
+  "إزاي تستخدمني:\n\n" +
+  "• اكتب أي سؤال أو كلام وهرد عليك\n" +
+  "• ابعت صورة وأنا أوصفها (أو اكتب سؤالك في التعليق)\n" +
+  "• ابعت فويس وأرد عليك بصوتي\n\n" +
+  "أوامر سريعة:\n" +
+  "/imagine وصف الصورة\n" +
+  "/search موضوع البحث\n" +
+  "/pdf  /excel  /word  موضوع الملف\n" +
+  "/site وصف الموقع\n" +
+  "/code المطلوب\n" +
+  "/video  فيديو من 2 لـ 10 صور\n" +
+  "/mode مصري أو فصحى\n" +
+  "/new  محادثة جديدة\n" +
+  "/menu  القائمة";
 const MENU_TEXT = "اختار قسم:";
-const SOON_TEXT = "لسه شغالين عليها، جاية قريب.";
 const AGAIN_TEXT = "عايز حاجة تانية؟";
-const ERROR_TEXT = "حصلت مشكلة عندي، جرب تاني بعد شوية.";
-const QUOTA_TEXT = "الطاقة خلصت مؤقتًا، جرب بعد شوية.";
-const UNKNOWN_TEXT = "مش فاهم الأمر ده. /menu للقائمة.";
+const ERROR_TEXT = "حصلت مشكلة صغيرة عندي، جرب تاني كمان شوية 🙏";
+const BUSY_TEXT = "الخدمة زحمة دلوقتي، جرب تاني بعد دقيقة 🙏";
+const UNKNOWN_TEXT = "مش فاهم الأمر ده 🤔 اكتب /help أو /menu.";
 const SECTION_PROMPTS = {
   chat: "اتفضل، احكيلي أو اسألني أي حاجة",
   search: "اكتب اللي عايز تدور عليه",
@@ -75,6 +104,7 @@ const ANSWER_PROMPT =
 // ----------------------------------------------------------------- telegram
 
 async function tg(env, method, body) {
+  if (env.__cap) { env.__cap.push({ method, body }); return { ok: true, result: { message_id: 1 } }; }
   const r = await fetch(`${TG}${env.BOT_TOKEN}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -111,6 +141,7 @@ function typing(env, chatId, action = "typing") {
 }
 
 async function tgFileBytes(env, fileId) {
+  if (env.__voice) return env.__voice;
   const j = await tg(env, "getFile", { file_id: fileId });
   const path = j?.result?.file_path;
   if (!path) return null;
@@ -259,6 +290,7 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const POOL = [
   { id: "g25", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-2.5-flash", maxTokens: mt }) },
   { id: "g3", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-3-flash-preview", maxTokens: mt }) },
+  { id: "nvidia", key: "NVIDIA_API_KEY", run: (env, m, mt) => oaiChat("https://integrate.api.nvidia.com/v1/chat/completions", env.NVIDIA_API_KEY, "nvidia/nemotron-3-ultra-550b-a55b", m, mt) },
   { id: "groq1", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "openai/gpt-oss-120b", m, (mt || MAX_REPLY_TOKENS) * 3, { reasoning_effort: "low" }) },
   { id: "groq2", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "qwen/qwen3.8-27b", m, (mt || MAX_REPLY_TOKENS) * 2) },
   { id: "mistral", key: "MISTRAL_API_KEY", run: (env, m, mt) => oaiChat("https://api.mistral.ai/v1/chat/completions", env.MISTRAL_API_KEY, "mistral-large-latest", m, mt) },
@@ -269,13 +301,12 @@ const POOL = [
   { id: "gl", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-flash-lite-latest", maxTokens: mt }) },
   { id: "cf33", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", mt) },
   { id: "cfm", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/mistralai/mistral-small-3.1-24b-instruct", mt) },
-  { id: "groq3", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "allam-2-7b", m, mt) },
-  { id: "nvidia", key: "NVIDIA_API_KEY", run: (env, m, mt) => oaiChat("https://integrate.api.nvidia.com/v1/chat/completions", env.NVIDIA_API_KEY, "nvidia/nemotron-3-ultra-550b-a55b", m, mt) },
   { id: "zai", key: "ZAI_API_KEY", run: (env, m, mt) => oaiChat("https://api.z.ai/api/paas/v4/chat/completions", env.ZAI_API_KEY, "glm-4.5-flash", m, (mt || MAX_REPLY_TOKENS) * 2, { thinking: { type: "disabled" } }) },
   { id: "zai2", key: "ZAI_API_KEY", run: (env, m, mt) => oaiChat("https://api.z.ai/api/paas/v4/chat/completions", env.ZAI_API_KEY, "glm-4.7-flash", m, (mt || MAX_REPLY_TOKENS) * 2, { thinking: { type: "disabled" } }) },
   { id: "nous", key: "NOUS_API_KEY", run: (env, m, mt) => oaiChat("https://inference-api.nousresearch.com/v1/chat/completions", env.NOUS_API_KEY, "tencent/hy4-flash:free", m, mt) },
   { id: "cohere", key: "COHERE_API_KEY", run: (env, m, mt) => oaiChat("https://api.cohere.ai/compatibility/v1/chat/completions", env.COHERE_API_KEY, "command-a-03-2025", m, mt) },
   { id: "@extra" },
+  { id: "groq3", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat(GROQ_URL, env.GROQ_API_KEY, "allam-2-7b", m, mt) },
   { id: "cfs", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-4-scout-17b-16e-instruct", mt) },
 ];
 const COOL = {}; // id -> epoch ms until which the provider is skipped (per isolate)
@@ -309,9 +340,10 @@ function withDate(messages) {
 
 // Extra OpenAI-compatible providers, added by config only: EXTRA_PROVIDERS = JSON array of
 // {id, url, key, model, maxTokens?, body?}. No code change needed to add a provider.
-function poolFor(env) {
+function poolFor(env, more) {
   let extra = [];
   try { extra = JSON.parse(env.EXTRA_PROVIDERS || "[]"); } catch {}
+  if (Array.isArray(more)) extra = extra.concat(more);
   const ex = extra.filter((x) => x && x.id && x.url && x.key && x.model).map((x) => ({
     id: "x_" + x.id,
     run: (e, m, mt) => oaiChat(x.url, x.key, x.model, m, x.maxTokens ? x.maxTokens : mt, x.body),
@@ -321,10 +353,23 @@ function poolFor(env) {
   return out;
 }
 
+const CFG = { t: 0, dis: [], extra: [] };
+async function loadCfg(env) {
+  if (CFG.t > Date.now() - 60000) return CFG;
+  try {
+    CFG.dis = JSON.parse((await env.BOT_STATE.get("cfg:disabled")) || "[]");
+    CFG.extra = JSON.parse((await env.BOT_STATE.get("cfg:extra")) || "[]");
+  } catch {}
+  CFG.t = Date.now();
+  return CFG;
+}
+
 async function complete(env, messages, opts = {}) {
   const msgs = withDate(messages);
   let lastErr;
-  for (const p of poolFor(env)) {
+  const cfg = await loadCfg(env);
+  for (const p of poolFor(env, cfg.extra)) {
+    if (cfg.dis.includes(p.id)) continue;
     if (p.key && !env[p.key]) continue;
     if (await coolUntil(env, p.id)) continue;
     try {
@@ -337,7 +382,7 @@ async function complete(env, messages, opts = {}) {
       await setCool(env, p.id, e);
     }
   }
-  throw lastErr || new Error("all providers failed");
+  const e = lastErr || new Error("all providers failed"); e.busy = true; throw e;
 }
 
 function systemFor(st) {
@@ -358,10 +403,14 @@ async function freshContext(env, text) {
   } catch (e) { console.log("fresh: " + e.message); return ""; }
 }
 
-async function chatReply(env, chatId, st, userText) {
+async function chatReply(env, chatId, st, userText, opts) {
   const fresh = await freshContext(env, userText);
-  const messages = [{ role: "system", content: systemFor(st) + fresh }, ...st.history, { role: "user", content: userText }];
+  try { st.history = (await getState(env, chatId)).history || st.history; } catch {}
+  const lastOnly = "\n\nرد على آخر رسالة من المستخدم بس. الرسايل اللي قبلها للسياق، متردش عليها تاني ومتكررش اللي قلته قبل كده.";
+  const voiceNote = lastOnly + (opts && opts.voice ? "\n\nالمستخدم بعتلك فويس وهترد عليه بصوتك: رد في ٢ لـ ٣ جمل قصيرة بالعامية المصرية، من غير ايموجي ولا رموز ولا قوائم ولا لينكات." : "");
+  const messages = [{ role: "system", content: systemFor(st) + fresh + voiceNote }, ...st.history.slice(opts && opts.voice ? -6 : -MAX_HISTORY), { role: "user", content: userText }];
   const reply = await complete(env, messages);
+  try { const cur = await getState(env, chatId); st.history = cur.history || st.history; } catch {}
   st.history.push({ role: "user", content: userText }, { role: "assistant", content: reply });
   if (st.history.length > MAX_HISTORY) compactAsync(env, chatId, st).catch((e) => console.log("compact: " + e.message));
   await putState(env, chatId, st);
@@ -465,16 +514,41 @@ async function handleVision(env, chatId, st, photo, caption) {
   await sendLong(env, chatId, reply);
 }
 
+// ----------------------------------------------------------------- per-chat ordering
+const CHAT_LOCKS = new Map();
+function withChatLock(id, fn) {
+  const prev = CHAT_LOCKS.get(id) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  CHAT_LOCKS.set(id, next);
+  next.finally(() => { if (CHAT_LOCKS.get(id) === next) CHAT_LOCKS.delete(id); }).catch(() => {});
+  return next;
+}
+
 // ----------------------------------------------------------------- voice
 
-async function transcribe(env, bytes) {
+async function groqStt(env, bytes) {
+  const fd = new FormData();
+  fd.append("file", new Blob([bytes], { type: "audio/ogg" }), "voice.ogg");
+  fd.append("model", "whisper-large-v3");
+  fd.append("language", "ar");
+  fd.append("temperature", "0");
+  const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` }, body: fd });
+  if (!r.ok) throw new Error(`groq stt ${r.status}`);
+  const j = await r.json();
+  return (j.text || "").trim();
+}
+
+async function transcribe(env, bytes, lang) {
+  if (env.GROQ_API_KEY && lang !== "cf") {
+    try { const t = await groqStt(env, bytes); if (t) return t; } catch (e) { console.log("stt groq: " + e.message); }
+  }
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   const b64 = btoa(bin);
   const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/ai/run/${WHISPER}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ audio: b64 }),
+    body: JSON.stringify({ audio: b64, language: lang === "none" ? undefined : (lang || "ar") }),
   });
   if (!r.ok) throw new Error(`whisper ${r.status}`);
   const j = await r.json();
@@ -492,8 +566,28 @@ function wavWrap(pcm, rate) {
   return out;
 }
 
-async function geminiTts(env, text) {
-  if (!env.GEMINI_API_KEY) return null;
+function spokenText(t) {
+  return String(t || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[*_`#>~|\[\]]/g, " ")
+    .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
+function ttsChunks(text, max) {
+  const parts = text.split(/(?<=[.!?؟…\n])\s+/);
+  const out = []; let cur = "";
+  for (const p of parts) {
+    if (cur && (cur + " " + p).length > max) { out.push(cur); cur = p; } else cur = cur ? cur + " " + p : p;
+  }
+  if (cur) out.push(cur);
+  const fin = [];
+  for (const c of out) { if (c.length <= max * 1.5) fin.push(c); else for (let i = 0; i < c.length; i += max) fin.push(c.slice(i, i + max)); }
+  return fin;
+}
+
+async function geminiTtsChunk(env, text) {
   const models = ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"];
   for (const model of models) {
     try {
@@ -501,7 +595,7 @@ async function geminiTts(env, text) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: `اتكلم بالعامية المصرية الطبيعية، بنبرة صاحب قريب ودافية، مش قراءة رسمية: ${text.slice(0, 700)}` }] }],
+          contents: [{ parts: [{ text }] }],
           generationConfig: {
             responseModalities: ["AUDIO"],
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Achird" } } },
@@ -515,17 +609,35 @@ async function geminiTts(env, text) {
       const bin = atob(b64);
       const pcm = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
-      return { bytes: wavWrap(pcm, 24000), mime: "audio/wav" };
+      return pcm;
     } catch (e) { console.log("gemini tts: " + e.message); }
   }
   return null;
 }
 
+async function geminiTts(env, text) {
+  if (!env.GEMINI_API_KEY) return null;
+  const clean = spokenText(text);
+  if (!clean) return null;
+  const chunks = ttsChunks(clean, 240).slice(0, 6);
+  const pcms = [];
+  for (const c of chunks) {
+    const p = await geminiTtsChunk(env, c);
+    if (!p) return null; // never send half a sentence: fall back to text
+    pcms.push(p);
+  }
+  const total = pcms.reduce((n, p) => n + p.length, 0);
+  const all = new Uint8Array(total); let o = 0;
+  for (const p of pcms) { all.set(p, o); o += p.length; }
+  return { bytes: wavWrap(all, 24000), mime: "audio/wav" };
+}
+
 async function sendAudioBytes(env, chatId, audio, caption) {
+  if (env.__cap) { let bin = ""; for (const b of audio.bytes) bin += String.fromCharCode(b); env.__cap.push({ method: "sendAudio", body: { caption }, audio: btoa(bin) }); return true; }
   const fd = new FormData();
   fd.append("chat_id", String(chatId));
   fd.append("title", "إيرث 🎤");
-  if (caption) fd.append("caption", caption.slice(0, 200));
+  if (caption) fd.append("caption", caption.slice(0, 1000));
   fd.append("audio", new Blob([audio.bytes], { type: audio.mime }), "voice.wav");
   const r = await fetch(`${TG}${env.BOT_TOKEN}/sendAudio`, { method: "POST", body: fd });
   const j = await r.json().catch(() => ({}));
@@ -540,11 +652,11 @@ async function handleVoice(env, chatId, st, media) {
   let text;
   try { text = await transcribe(env, bytes); } catch (e) { console.log("stt: " + e.message); text = ""; }
   if (!text) { await sendMsg(env, chatId, "مسمعتش الرسالة كويس، جرب تاني بصوت أوضح."); return; }
-  const reply = await routePlainText(env, chatId, st, text);
+  const reply = await routePlainText(env, chatId, st, text, { voice: true });
   if (!reply) return; // a section/doc handler already answered
   const audio = await geminiTts(env, reply);
   if (audio) {
-    const ok = await sendAudioBytes(env, chatId, audio);
+    const ok = await sendAudioBytes(env, chatId, audio, reply.slice(0, 1000));
     if (ok) return;
   }
   await sendLong(env, chatId, reply); // text fallback
@@ -889,18 +1001,15 @@ async function handleLink(env, chatId, arg) {
 // ----------------------------------------------------------------- menu
 
 function menuKb(env) {
+  const B = (t, d) => ({ text: t, callback_data: "m:" + d });
   const rows = [
-    [{ text: "كلام", callback_data: "m:chat" }],
-    [{ text: "صورة من وصف", callback_data: "m:image" }],
-    [{ text: "ملف PDF", callback_data: "m:pdf" }],
-    [{ text: "ملف إكسل", callback_data: "m:xlsx" }],
-    [{ text: "ملف وورد", callback_data: "m:docx" }],
-    [{ text: "موقع على النت", callback_data: "m:site" }],
-    [{ text: "فيديو من صورك", callback_data: "m:montage" }],
-    [{ text: "كود وأشغله", callback_data: "m:code" }],
-    [{ text: "ستيكرات", callback_data: "m:stickers" }],
+    [B("💬 كلام", "chat"), B("🖼 صورة من وصف", "image")],
+    [B("📄 PDF", "pdf"), B("📊 إكسل", "xlsx")],
+    [B("📝 وورد", "docx"), B("🌐 موقع", "site")],
+    [B("🎬 فيديو من صورك", "montage"), B("💻 كود", "code")],
+    [B("🎨 ستيكرات", "stickers")],
   ];
-  if (env.TAVILY_API_KEY) rows.splice(6, 0, [{ text: "بحث في النت", callback_data: "m:search" }]);
+  if (env.TAVILY_API_KEY) rows.splice(1, 0, [B("🔍 بحث في النت", "search")]);
   return { inline_keyboard: rows };
 }
 
@@ -918,10 +1027,6 @@ async function handleCallback(env, cb) {
   }
   const st = await getState(env, chatId);
   const action = data.slice(2);
-  if (action === "soon") {
-    await tg(env, "answerCallbackQuery", { callback_query_id: cbId, text: SOON_TEXT, show_alert: true });
-    return;
-  }
   await tg(env, "answerCallbackQuery", { callback_query_id: cbId }).catch(() => {});
   if (action === "menu") {
     st.section = null; await putState(env, chatId, st);
@@ -944,7 +1049,7 @@ async function handleCallback(env, cb) {
 // ----------------------------------------------------------------- routing
 
 // returns reply text to send, or null when a handler already answered
-async function routePlainText(env, chatId, st, text) {
+async function routePlainText(env, chatId, st, text, opts) {
   const section = st.section;
   if (section) { st.section = null; }
   switch (section) {
@@ -956,7 +1061,7 @@ async function routePlainText(env, chatId, st, text) {
     case "code": await handleCode(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     default: break;
   }
-  return await chatReply(env, chatId, st, text);
+  return await chatReply(env, chatId, st, text, opts);
 }
 
 async function handleMessage(env, msg) {
@@ -976,10 +1081,20 @@ async function handleMessage(env, msg) {
     if (command !== "/done" && command !== "/clear" && st.section === "stickers" && command !== "/pack" && command !== "/tg") {
       // sticker session survives only /done /clear /pack /tg
     }
+    if (ADMIN_CMDS.includes(command)) {
+      if (isOwner(env, chatId)) { await adminCommand(env, chatId, command, argument); return; }
+      await sendMsg(env, chatId, UNKNOWN_TEXT); return;
+    }
     switch (command) {
-      case "/start": case "/help":
+      case "/start": {
+        st.section = null;
+        const first = !st.welcomed; st.welcomed = true;
+        await putState(env, chatId, st);
+        await sendMsg(env, chatId, first ? WELCOME_NEW : WELCOME, menuKb(env)); return;
+      }
+      case "/help":
         st.section = null; await putState(env, chatId, st);
-        await sendMsg(env, chatId, WELCOME, menuKb(env)); return;
+        await sendMsg(env, chatId, HELP_TEXT, menuKb(env)); return;
       case "/menu":
         st.section = null; await putState(env, chatId, st);
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
@@ -993,12 +1108,10 @@ async function handleMessage(env, msg) {
         st.section = "montage"; await putState(env, chatId, st);
         await sendMsg(env, chatId, SECTION_PROMPTS.montage); return;
       }
-      case "/links": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/audio": await sendMsg(env, chatId, "ابعتلي فويس نوت عادي وهفهمك وأرد عليك بصوتي 🎤"); return;
-      case "/link": await handleLink(env, chatId, argument); return;
-      case "/drive": await handleBridge(env, chatId, "drive", argument); return;
-      case "/mail": await handleBridge(env, chatId, "mail", argument); return;
-      case "/videos": await sendMsg(env, chatId, SOON_TEXT); return;
+      case "/link": if (!isOwner(env, chatId)) { await sendMsg(env, chatId, UNKNOWN_TEXT); return; } await handleLink(env, chatId, argument); return;
+      case "/drive": if (!isOwner(env, chatId)) { await sendMsg(env, chatId, UNKNOWN_TEXT); return; } await handleBridge(env, chatId, "drive", argument); return;
+      case "/mail": if (!isOwner(env, chatId)) { await sendMsg(env, chatId, UNKNOWN_TEXT); return; } await handleBridge(env, chatId, "mail", argument); return;
       case "/share": {
         await sendMsg(env, chatId, "إيرث — مساعد شخصي بالعربي على تليجرام:\n" +
           "بيكلمك بالعامية، يفهم الصور والفويس، يجهز PDF وExcel وWord، يعمل مواقع، " +
@@ -1006,12 +1119,8 @@ async function handleMessage(env, msg) {
         return;
       }
       case "/limits": {
-        await sendMsg(env, chatId, "كله على طبقات مجانية:\n" +
-          "• السيرفر: 100 ألف طلب في اليوم\n" +
-          "• الذاكرة: 100 ألف قراءة و1000 كتابة في اليوم\n" +
-          "• الموديل: حدود مجانية يومية لكل مشروع\n" +
-          "• الملفات والفيديو والكود: مجاني على GitHub Actions\n" +
-          "لو حد منهم اتعدى، بحوّل لموديل تاني أو أقولك جرب بعد شوية.");
+        if (isOwner(env, chatId)) { await adminCommand(env, chatId, "/usage", ""); return; }
+        await sendMsg(env, chatId, "أي حاجة تطلبها هعملها. لو الخدمة زحمة هقولك تجرب بعد شوية 🙏");
         return;
       }
       case "/code": case "/run": case "/كود": await handleCode(env, chatId, st, argument, false); return;
@@ -1064,6 +1173,107 @@ async function handleMessage(env, msg) {
 
   const reply = await routePlainText(env, chatId, st, text);
   if (reply) await sendLong(env, chatId, reply);
+}
+
+
+// ----------------------------------------------------------------- owner-only admin
+
+const ADMIN_CMDS = ["/admin", "/status", "/keys", "/usage", "/probe", "/disable", "/enable", "/addprovider", "/delprovider"];
+const SECRET_NAMES = ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "OPENROUTER_API_KEY_2", "CF_API_TOKEN", "TAVILY_API_KEY", "ZAI_API_KEY", "NVIDIA_API_KEY", "MISTRAL_API_KEY", "COHERE_API_KEY", "NOUS_API_KEY"];
+
+function hhmm(t) { return new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }).format(new Date(t)); }
+
+async function adminCommand(env, chatId, cmd, arg) {
+  const cfg = await loadCfg(env);
+  if (cmd === "/admin") {
+    await sendMsg(env, chatId, "لوحة المالك (أنت بس اللي بتشوفها):\n" +
+      "/status حالة كل مزود\n/probe تجربة حية لكل مزود\n/keys المفاتيح المتوصلة\n/usage الاستهلاك\n" +
+      "/disable اسم  /enable اسم\n/addprovider اسم|رابط|موديل  (مزود بدون مفتاح)\n/delprovider اسم\n" +
+      "مفاتيح المزودين الجديدة بتتضاف عن طريق الخزنة مش من الشات.");
+    return;
+  }
+  if (cmd === "/keys") {
+    await sendMsg(env, chatId, "المفاتيح:\n" + SECRET_NAMES.map((n) => `${env[n] ? "✅" : "▫️"} ${n}`).join("\n"));
+    return;
+  }
+  if (cmd === "/status") {
+    const lines = [];
+    for (const p of poolFor(env, cfg.extra)) {
+      if (cfg.dis.includes(p.id)) { lines.push(`⛔ ${p.id} متعطل`); continue; }
+      if (p.key && !env[p.key]) { lines.push(`▫️ ${p.id} مفيش مفتاح`); continue; }
+      const c = await coolUntil(env, p.id);
+      lines.push(c ? `⏸ ${p.id} راحة لحد ${hhmm(c)}` : `✅ ${p.id}`);
+    }
+    await sendLong(env, chatId, "حالة المزودين (بالترتيب):\n" + lines.join("\n"));
+    return;
+  }
+  if (cmd === "/probe") {
+    await sendMsg(env, chatId, "بجرب كل المزودين… ⏳");
+    const msgs = withDate([{ role: "user", content: "قول تمام بس" }]);
+    const lines = [];
+    for (const p of poolFor(env, cfg.extra)) {
+      if (p.key && !env[p.key]) { lines.push(`▫️ ${p.id} مفيش مفتاح`); continue; }
+      const t0 = Date.now();
+      try { const o = await p.run(env, msgs, 30); lines.push(`${o && o.length > 1 ? "✅" : "⚠️"} ${p.id} ${Date.now() - t0}ms`); }
+      catch (e) { lines.push(`❌ ${p.id} ${String(e.message).slice(0, 40)}`); }
+    }
+    await sendLong(env, chatId, lines.join("\n"));
+    return;
+  }
+  if (cmd === "/usage") {
+    const u = await kvUsage(env);
+    let cool = 0; for (const p of poolFor(env, cfg.extra)) if (await coolUntil(env, p.id)) cool++;
+    let last = ""; try { const j = JSON.parse((await env.BOT_STATE.get("health:last_error")) || "null"); if (j) last = `\nآخر خطأ: ${hhmm(j.t)} ${j.msg}`; } catch {}
+    await sendMsg(env, chatId, `الاستهلاك اليوم:\n• كتابات الذاكرة: ${u.kv_writes_today} من ${u.kv_write_limit}\n• مزودين في راحة: ${cool}\n• مزودين معطلين: ${cfg.dis.length}${last}`);
+    return;
+  }
+  if (cmd === "/disable" || cmd === "/enable") {
+    const id = arg.trim();
+    if (!poolFor(env, cfg.extra).some((p) => p.id === id)) { await sendMsg(env, chatId, "الاسم ده مش موجود. شوفه من /status"); return; }
+    const set = new Set(cfg.dis); if (cmd === "/disable") set.add(id); else set.delete(id);
+    cfg.dis = [...set];
+    await env.BOT_STATE.put("cfg:disabled", JSON.stringify(cfg.dis)); CFG.t = Date.now();
+    await sendMsg(env, chatId, cmd === "/disable" ? `اتعطل: ${id}` : `اشتغل تاني: ${id}`);
+    return;
+  }
+  if (cmd === "/addprovider") {
+    const [id, url, model] = arg.split("|").map((x) => (x || "").trim());
+    if (!/^[a-z0-9_]{2,20}$/i.test(id || "") || !/^https:\/\/\S+\/chat\/completions$/.test(url || "") || !model) {
+      await sendMsg(env, chatId, "الصيغة: /addprovider اسم|https://.../v1/chat/completions|اسم الموديل\n(للمزودين اللي بدون مفتاح بس)"); return;
+    }
+    cfg.extra = cfg.extra.filter((x) => x.id !== id).concat([{ id, url, key: "none", model }]);
+    await env.BOT_STATE.put("cfg:extra", JSON.stringify(cfg.extra)); CFG.t = Date.now();
+    await sendMsg(env, chatId, `اتضاف ${id}. جربه بـ /probe`);
+    return;
+  }
+  if (cmd === "/delprovider") {
+    const id = arg.trim();
+    cfg.extra = cfg.extra.filter((x) => x.id !== id);
+    await env.BOT_STATE.put("cfg:extra", JSON.stringify(cfg.extra)); CFG.t = Date.now();
+    await sendMsg(env, chatId, `اتشال ${id}`);
+    return;
+  }
+}
+
+async function setupProfile(env) {
+  const pub = [
+    ["start", "ابدأ"], ["help", "إزاي تستخدمني"], ["menu", "القائمة"], ["imagine", "صورة من وصف"],
+    ["search", "بحث في النت"], ["pdf", "ملف PDF"], ["excel", "ملف إكسل"], ["word", "ملف وورد"],
+    ["site", "موقع على النت"], ["video", "فيديو من صورك"], ["code", "كود وأشغله"], ["mode", "مصري أو فصحى"], ["new", "محادثة جديدة"],
+  ].map(([command, description]) => ({ command, description }));
+  const desc = "إيرث، مساعدك الشخصي بالمصري. بيرد على أسئلتك، يرسم صور، يوصف صورك، يسمع الفويس، يدور في النت، ويجهزلك PDF وإكسل ووورد ومواقع وفيديو وكود. مجاني.";
+  const short = "مساعدك الشخصي بالمصري: كلام، صور، ملفات، مواقع وأكتر";
+  const out = {};
+  for (const lc of [undefined, "ar"]) {
+    const l = lc ? { language_code: lc } : {};
+    out["cmds" + (lc || "")] = (await tg(env, "setMyCommands", { commands: pub, ...l })).ok;
+    out["desc" + (lc || "")] = (await tg(env, "setMyDescription", { description: desc, ...l })).ok;
+    out["short" + (lc || "")] = (await tg(env, "setMyShortDescription", { short_description: short, ...l })).ok;
+  }
+  const own = pub.concat([["admin", "لوحة المالك"], ["status", "حالة المزودين"], ["probe", "تجربة حية"], ["keys", "المفاتيح"], ["usage", "الاستهلاك"]].map(([command, description]) => ({ command, description })));
+  out.owner = (await tg(env, "setMyCommands", { commands: own, scope: { type: "chat", chat_id: Number(env.OWNER_CHAT_ID || OWNER_DEFAULT) } })).ok;
+  out.menu = (await tg(env, "setChatMenuButton", { menu_button: { type: "commands" } })).ok;
+  return out;
 }
 
 // ----------------------------------------------------------------- monitoring
@@ -1195,6 +1405,44 @@ export default {
       }
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
+    if (url.pathname === "/setup/profile" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      return Response.json(await setupProfile(env));
+    }
+    if (url.pathname === "/dry/msg" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const b = await request.json().catch(() => ({}));
+      const cap = [];
+      const denv = new Proxy(env, { get(t, p) { return p === "__cap" ? cap : t[p]; } });
+      const msg = { chat: { id: b.chat_id }, text: b.text, ...(b.extra || {}) };
+      try { if (b.callback) await handleCallback(denv, { id: "x", data: b.callback, message: { chat: { id: b.chat_id } }, from: { id: b.chat_id } }); else await handleMessage(denv, msg); }
+      catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
+      if (b.cleanup) { for (const k of ["chat:" + b.chat_id]) await env.BOT_STATE.delete(k); }
+      return Response.json(cap.filter((c) => c.method !== "sendChatAction" && c.method !== "answerCallbackQuery").map((c) => ({ m: c.method, text: c.body.text || c.body.caption || c.body.photo, kb: c.body.reply_markup ? c.body.reply_markup.inline_keyboard.map((r) => r.map((x) => x.text).join(" | ")) : undefined })));
+    }
+    if (url.pathname === "/dry/voice" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const cid = Number(url.searchParams.get("chat_id"));
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      const cap = [];
+      const denv = new Proxy(env, { get(t, p) { return p === "__cap" ? cap : p === "__voice" ? bytes : t[p]; } });
+      const t0 = Date.now();
+      await withChatLock(String(cid), async () => {
+        try { await handleMessage(denv, { chat: { id: cid }, voice: { file_id: "dry" } }); } catch (e) { cap.push({ method: "ERROR", body: { text: String(e.message) } }); }
+      });
+      const st = await getState(env, cid);
+      const au = cap.find((c) => c.method === "sendAudio");
+      return Response.json({ ms: Date.now() - t0, sent: cap.filter((c) => c.method !== "sendChatAction").map((c) => ({ m: c.method, text: c.body.text || c.body.caption })), audio: au ? au.audio : null, last_user: (st.history || []).filter((m) => m.role === "user").slice(-1)[0]?.content, history_len: (st.history || []).length });
+    }
+    if (url.pathname === "/stt/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      const t0 = Date.now();
+      try { return Response.json({ text: await transcribe(env, bytes, url.searchParams.get("lang") || undefined), ms: Date.now() - t0 }); }
+      catch (e) { return Response.json({ error: String(e.message) }, { status: 500 }); }
+    }
+    if (url.pathname === "/tts/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const b = await request.json().catch(() => ({}));
+      const a = await geminiTts(env, String(b.text || ""));
+      if (!a) return Response.json({ error: "tts failed" }, { status: 500 });
+      return new Response(a.bytes, { headers: { "content-type": a.mime } });
+    }
     if (url.pathname === "/llm/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const msgs = withDate([{ role: "user", content: "قول تمام بس" }]);
       const out = {};
@@ -1245,15 +1493,20 @@ export default {
     }
     let update;
     try { update = await request.json(); } catch { return new Response("bad json", { status: 400 }); }
-    ctx.waitUntil((async () => {
+    const lockId = String(update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? "x");
+    ctx.waitUntil(withChatLock(lockId, async () => {
       try {
         if (update.message) await handleMessage(env, update.message);
         else if (update.callback_query) await handleCallback(env, update.callback_query);
       } catch (e) {
         console.log("handler error: " + (e.stack || e.message));
+        try {
+          const cid = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
+          if (cid != null) await sendMsg(env, cid, e.busy ? BUSY_TEXT : ERROR_TEXT);
+        } catch {}
         try { await env.BOT_STATE.put("health:last_error", JSON.stringify({ t: Date.now(), msg: String(e.message).slice(0, 200) })); } catch {}
       }
-    })());
+    }));
     return new Response("ok");
   },
   async scheduled(event, env0, ctx) {
