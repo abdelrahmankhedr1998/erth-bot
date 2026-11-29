@@ -34,6 +34,7 @@ CHAT_MODELS = [  # tried in order, all :free so nothing is ever billed
     "nvidia/nemotron-3-ultra-550b-a55b:free",
 ]
 CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+GEMINI_MODEL = "gemini-2.5-flash"
 VISION_MODELS = [
     "nvidia/nemotron-3.5-super-vl:free",
     "google/gemma-4-26b-a4b-it:free",
@@ -195,6 +196,44 @@ def _openrouter_chat(messages: list[dict], models: list[str]) -> str:
     raise AIError(last_error)
 
 
+def _gemini_key() -> str:
+    import os
+    return (os.environ.get("GEMINI_API_KEY") or "").strip()
+
+
+def _gemini_chat(messages: list[dict]) -> str:
+    """Google AI Studio free tier: 2.5 Flash, thinking off, same key as the voice."""
+    key = _gemini_key()
+    if not key:
+        raise AIError("no Gemini key configured")
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    contents = [
+        {"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+        for m in messages if m["role"] != "system"
+    ]
+    body = {
+        "contents": contents,
+        "generationConfig": {
+            "maxOutputTokens": MAX_REPLY_TOKENS,
+            "temperature": 0.9,
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={key}"
+    resp = requests.post(url, json=body, timeout=HTTP_TIMEOUT)
+    if resp.status_code in (402, 429):
+        raise QuotaError(f"gemini rate limited ({resp.status_code})")
+    resp.raise_for_status()
+    data = resp.json()
+    parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts).strip()
+    if not text:
+        raise AIError("gemini returned empty text")
+    return text
+
+
 def _cloudflare_key() -> tuple[str, str]:
     import os
     return (os.environ.get("CF_API_TOKEN") or "").strip(), (os.environ.get("CF_ACCOUNT_ID") or "").strip()
@@ -247,6 +286,8 @@ def _complete(messages: list[dict], chat_id: int | None = None) -> str:
     providers = []
     if _openrouter_key():
         providers.append(("openrouter", lambda: _openrouter_chat(messages, CHAT_MODELS)))
+    if _gemini_key():
+        providers.append(("gemini", lambda: _gemini_chat(messages)))
     if any(_cloudflare_key()):
         providers.append(("cloudflare", lambda: _cloudflare_chat(messages)))
     providers.append(("pollinations", lambda: _pollinations_chat(messages)))

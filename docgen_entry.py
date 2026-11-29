@@ -115,6 +115,18 @@ def main() -> None:
 
     bot.api.send_message = quiet
 
+    _plain_send = bot.api.send_message
+
+    def logged_send(chat_id, text, *a, **k):
+        res = _plain_send(chat_id, text, *a, **k)
+        try:
+            print(f"DELIVERED_MESSAGE_ID={res.get('message_id')} FILE=text", flush=True)
+        except Exception:
+            pass
+        return res
+
+    bot.api.send_message = logged_send
+
     _send_document = bot.api.send_document
 
     def loud_document(chat_id, filename, data, *a, **k):
