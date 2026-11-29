@@ -46,43 +46,70 @@ def _chunks(text: str, size: int = 3500) -> list:
     return out
 
 
+REPAIR_SYS = ("You fix programs. The user's %s program failed. Output ONLY the full corrected %s program, no explanation, no code fences. "
+              "No input(), no network, no installs. Keep the same goal.")
+
+
 def run_code(chat_id: int, payload: dict, dry: bool) -> None:
+    import sandbox
+
     code = (payload.get("code") or "").strip()
+    lang = payload.get("lang") if payload.get("lang") in sandbox.LANGS else "python"
+    label = sandbox.LABEL[lang]
     if not code:
         if not dry:
             bot.api.send_message(chat_id, "الكود فاضي، جرب تاني.")
         return
-    d = tempfile.mkdtemp()
-    path = os.path.join(d, "code.py")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(code)
-    out = err = ""
-    rc = 0
     try:
-        p = subprocess.run([sys.executable, path], capture_output=True, text=True, timeout=90, cwd=d)
-        out, err, rc = p.stdout, p.stderr, p.returncode
-    except subprocess.TimeoutExpired:
-        err = "الكود خد وقت أكتر من 90 ثانية واتوقف."
-        rc = -1
-    print("CODE_RUN rc=%s\n--- stdout ---\n%s\n--- stderr ---\n%s" % (rc, out[-3000:], err[-3000:]), flush=True)
+        import ai
+    except Exception:
+        ai = None
+    fixes = 0
+    msgs = [{"role": "system", "content": REPAIR_SYS % (label, label)},
+            {"role": "user", "content": "Task: %s\n\nProgram:\n%s" % ((payload.get("request") or "")[:300], code)}]
+    while True:
+        rc, out, err, d, files = sandbox.run(lang, code)
+        print("CODE_RUN lang=%s rc=%s fixes=%d\n--- stdout ---\n%s\n--- stderr ---\n%s" % (lang, rc, fixes, out[-3000:], err[-3000:]), flush=True)
+        if rc == 0 or fixes >= 2 or rc == -1 or "ثانية واتوقف" in err:
+            break
+        try:
+            fixed = _strip_fences(_llm(payload, msgs + [{"role": "user", "content": "Error output:\n" + (err or out)[-1500:] + "\nReturn the full corrected program only."}], ai))
+        except Exception as exc:
+            print("repair failed: %s" % exc, flush=True)
+            break
+        if not fixed or fixed.strip() == code.strip():
+            break
+        msgs += [{"role": "assistant", "content": code}]
+        code = fixed.strip()
+        fixes += 1
+        sandbox.cleanup(d)
     if dry:
         return
     body = (out or "").strip()
+    note = (" (صلحت الكود تلقائياً بعد %d محاولة)" % fixes) if fixes and rc == 0 else ""
     if rc == 0:
-        text = "شغلت الكود، النتيجة:\n<pre>" + html.escape(body[:3000] or "(مفيش output)") + "</pre>"
+        text = "شغلت الكود (%s) ✅%s\nالنتيجة:\n<pre>%s</pre>" % (label, note, html.escape(body[:3000] or "(مفيش output)"))
     else:
-        text = "الكود طلع خطأ:\n<pre>" + html.escape((err or body)[-3000:] or "خطأ غير معروف") + "</pre>"
+        text = "الكود (%s) طلع خطأ حتى بعد محاولات الإصلاح:\n<pre>%s</pre>" % (label, html.escape((err or body)[-2500:] or "خطأ غير معروف"))
     for chunk in _chunks(text):
         res = bot.api.send_message(chat_id, chunk)
         try:
             print(f"DELIVERED_MESSAGE_ID={res.get('message_id')} FILE=code_text", flush=True)
         except Exception:
             pass
+    for fp in files:
+        try:
+            with open(fp, "rb") as fh:
+                bot.api.send_document(chat_id, os.path.basename(fp), fh.read())
+        except Exception as exc:
+            print("output file send failed: %s" % exc, flush=True)
     try:
-        res = bot.api.send_document(chat_id, "code.py", code.encode("utf-8"), caption="الكود نفسه 👇", mime="text/x-python")
-        print(f"DELIVERED_MESSAGE_ID={res.get('message_id')} FILE=code.py", flush=True)
+        src = sandbox.LANGS[lang][0]
+        res = bot.api.send_document(chat_id, src, code.encode("utf-8"), caption="الكود نفسه 👇", mime="text/plain")
+        print(f"DELIVERED_MESSAGE_ID={res.get('message_id')} FILE={src}", flush=True)
     except Exception as exc:
         print("code file send failed: %s" % exc, flush=True)
+    sandbox.cleanup(d)
 
 
 ANALYZE_SYS = (
