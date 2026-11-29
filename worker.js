@@ -72,6 +72,7 @@ const HELP_TEXT =
   "/imagine وصف الصورة\n" +
   "/edit  تعديل صورة (ابعتها ومعاها المطلوب)\n" +
   "فكرني بعد ساعة أعمل كذا  (تذكيرات، وبشوفها بـ /reminders)\n" +
+  "/brief 8 الصبح  ملخص يومي: الجو والصلاة وتذكيراتك\n" +
   "/search موضوع البحث\n" +
   "/pdf  /excel  /word  موضوع الملف\n" +
   "/site وصف الموقع\n" +
@@ -183,18 +184,48 @@ async function putState(env, chatId, st) {
   await env.BOT_STATE.put(`chat:${chatId}`, JSON.stringify(st));
 }
 
+function cairoOffsetMin(ms) {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: "Africa/Cairo", timeZoneName: "shortOffset" }).formatToParts(new Date(ms)).find((x) => x.type === "timeZoneName").value;
+  const m = p.match(/GMT([+-]\d+)(?::(\d+))?/); return m ? Number(m[1]) * 60 + (m[1].startsWith("-") ? -1 : 1) * Number(m[2] || 0) : 120;
+}
+function nextCairoTime(h, m, after) {
+  for (let d = 0; d < 3; d++) {
+    const base = new Date(after + d * 86400e3);
+    const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(base).split("-").map(Number);
+    const ts = Date.UTC(ymd[0], ymd[1] - 1, ymd[2], h, m) - cairoOffsetMin(base.getTime()) * 60000;
+    if (ts > after) return ts;
+  }
+  return after + 86400e3;
+}
+
 // Durable Object: one per chat. Strongly consistent state + a fair FIFO turn lock.
 export class ChatDO {
   constructor(state, env) { this.s = state; this.env = env; this.tail = Promise.resolve(); this.rel = {}; }
+  async nextAlarm() {
+    const rem = (await this.s.storage.get("rem")) || [];
+    const br = await this.s.storage.get("brief");
+    const times = rem.map((r) => r.at); if (br) times.push(br.next);
+    if (times.length) await this.s.storage.setAlarm(Math.min(...times)); else await this.s.storage.deleteAlarm();
+  }
   async alarm() {
+    const send = async (chat, text) => { try { await fetch(`${TG}${this.env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chat, text }) }); return true; } catch { return false; } };
     const list = (await this.s.storage.get("rem")) || [];
     const now = Date.now();
     const due = list.filter((r) => r.at <= now + 5000), rest = list.filter((r) => r.at > now + 5000);
-    for (const r of due) {
-      try { await fetch(`${TG}${this.env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: r.chat, text: "⏰ تذكير: " + r.text }) }); } catch (e) { rest.push({ ...r, at: now + 60000 }); }
-    }
+    for (const r of due) { if (!(await send(r.chat, "⏰ تذكير: " + r.text))) rest.push({ ...r, at: now + 60000 }); }
     await this.s.storage.put("rem", rest);
-    if (rest.length) await this.s.storage.setAlarm(Math.min(...rest.map((r) => r.at)));
+    const br = await this.s.storage.get("brief");
+    if (br && br.next <= now + 5000) {
+      let txt = "صباح الخير ☀️\n";
+      try { txt += (await liveAnswer("weather", br.city)) + "\n\n"; } catch {}
+      try { txt += (await liveAnswer("prayer", br.city)) + "\n"; } catch {}
+      const today = rest.filter((r) => r.at < now + 24 * 3600e3).sort((x, y) => x.at - y.at);
+      if (today.length) txt += "\nتذكيراتك النهاردة:\n" + today.map((r) => `• ${t12(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }).format(new Date(r.at)))}: ${r.text}`).join("\n");
+      await send(br.chat, txt.trim());
+      br.next = nextCairoTime(br.h, br.m, now + 60000);
+      await this.s.storage.put("brief", br);
+    }
+    await this.nextAlarm();
   }
   async fetch(req) {
     const p = new URL(req.url).pathname;
@@ -205,11 +236,13 @@ export class ChatDO {
       const list = (await this.s.storage.get("rem")) || [];
       if (list.length >= 20) return Response.json({ error: "full" });
       list.push(r); await this.s.storage.put("rem", list);
-      await this.s.storage.setAlarm(Math.min(...list.map((x) => x.at)));
+      await this.nextAlarm();
       return Response.json({ ok: true });
     }
+    if (p === "/brief/set") { const b = await req.json(); if (b.off) await this.s.storage.delete("brief"); else await this.s.storage.put("brief", { ...b, next: nextCairoTime(b.h, b.m, Date.now()) }); await this.nextAlarm(); return Response.json({ next: b.off ? null : (await this.s.storage.get("brief")).next }); }
+    if (p === "/brief/get") return Response.json((await this.s.storage.get("brief")) || null);
     if (p === "/remind/list") return Response.json((await this.s.storage.get("rem")) || []);
-    if (p === "/remind/clear") { await this.s.storage.put("rem", []); await this.s.storage.deleteAlarm(); return new Response("ok"); }
+    if (p === "/remind/clear") { await this.s.storage.put("rem", []); await this.nextAlarm(); return new Response("ok"); }
     if (p === "/del") { await this.s.storage.deleteAll(); return new Response("ok"); }
     if (p === "/acquire") {
       const token = crypto.randomUUID();
@@ -1273,6 +1306,7 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "brief") { await handleMessage(env, { chat: { id: chatId }, text: "/brief " + text }); return null; }
       if (it.kind === "live") {
         let ans = null;
         try { ans = await liveAnswer(it.arg, text); } catch (e) { console.log("live: " + e.message); }
@@ -1332,8 +1366,20 @@ function liveKind(x) {
   return null;
 }
 
+function parseBriefTime(t) {
+  const m = t.match(/(\d{1,2})(?:[:.](\d{2}))?/);
+  if (!m) return null;
+  let h = Number(m[1]); const mi = Number(m[2] || 0);
+  if (h > 23 || mi > 59) return null;
+  const pm = /(مساء|بالليل|العصر|الضهر|الظهر|م\b)/.test(t);
+  if (pm && h < 12) h += 12;
+  if (!pm && h === 12 && /(الصبح|ص\b)/.test(t)) h = 0;
+  return { h, m: mi };
+}
+
 function detectIntent(t) {
   const x = t.trim();
+  if (/(ابعتلي|ابعت لي|عايز|عاوز|فعل)/.test(x) && /(ملخص|brief)/.test(x) && /(كل يوم|يوميا|يومياً|كل صباح)/.test(x) && x.length < 150) return { kind: "brief" };
   const lk = liveKind(x);
   if (lk && x.length < 120) return { kind: "live", arg: lk };
   if (/^(فكرني|فكّرني|ذكرني|ذكّرني|نبهني|نبّهني)\s/.test(x) && x.length < 300) return { kind: "remind" };
@@ -1383,6 +1429,16 @@ async function handleMessage(env, msg) {
         st.section = null; await putState(env, chatId, st);
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
       case "/search": await handleSearch(env, chatId, st, argument, false); return;
+      case "/brief": case "/ملخص": {
+        const stub = chatStub(env, chatId);
+        if (/^(off|وقف|الغي|إلغاء|ايقاف)/i.test(argument)) { await stub.fetch("https://do/brief/set", { method: "POST", body: JSON.stringify({ off: true }) }); await sendMsg(env, chatId, "وقفت الملخص اليومي ✅"); return; }
+        const tm = parseBriefTime(argument);
+        if (!tm) { await sendMsg(env, chatId, "قولي الساعة كام، مثلاً: /brief 8 الصبح القاهرة\nأو: ابعتلي ملخص كل يوم الساعة 7:30 الصبح\nلإيقافه: /brief off"); return; }
+        const city = cityIn(argument)[0];
+        await stub.fetch("https://do/brief/set", { method: "POST", body: JSON.stringify({ h: tm.h, m: tm.m, city, chat: chatId }) });
+        await sendMsg(env, chatId, `تمام ✅ هبعتلك كل يوم الساعة ${t12(`${tm.h}:${tm.m}`)} (بتوقيت القاهرة): الجو ومواعيد الصلاة وتذكيراتك. المدينة: ${city}. لإيقافه /brief off`);
+        return;
+      }
       case "/reminders": case "/تذكيراتي": {
         const l = await chatStub(env, chatId).fetch("https://do/remind/list").then((x) => x.json()).catch(() => []);
         const f = (t) => new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", weekday: "long", hour: "numeric", minute: "2-digit" }).format(new Date(t));
@@ -1720,6 +1776,10 @@ export default {
     }
     if (url.pathname === "/setup/profile" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       return Response.json(await setupProfile(env));
+    }
+    if (url.pathname === "/do/brief" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const b = await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/brief/get").then((r) => r.json());
+      return Response.json({ brief: b, next_cairo: b ? new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date(b.next)) : null, now_cairo: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "medium" }).format(new Date()) });
     }
     if (url.pathname === "/dry/msg" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await request.json().catch(() => ({}));
