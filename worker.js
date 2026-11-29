@@ -770,7 +770,36 @@ async function showExpenses(env, chatId, st) {
   await sendMsg(env, chatId, `مصاريف الشهر ده: ${Math.round(tot * 100) / 100} جنيه (${mo.length} عملية)\n${lines.join("\n")}\nمتوسط يومي: ${Math.round(tot / days)} جنيه\n\nآخر حاجة: ${mo[mo.length - 1].a} جنيه — ${mo[mo.length - 1].c}\nلمسح الكل: /clearexpenses`);
 }
 
-async function handleVision(env, chatId, st, photo, caption) {
+const CONTRACT_SYS = "انت إرث. المستخدم بعتلك عقد أو بنود (إيجار، شغل، تقسيط، اشتراك...). اقراه كله وراجعه لمصلحته بالعامية المصرية باختصار: 1) العقد ده إيه ومين الأطراف والمدة والمبلغ (لو مكتوبين). 2) البنود الخطيرة أو اللي في مصلحة الطرف التاني بس (غرامات، تجديد تلقائي، زيادة سنوية، فسخ من طرف واحد، ضمانات، شيكات/إيصالات أمانة، مسؤولية الصيانة). لكل بند: اقتبس معناه واشرح ليه خطر. 3) حاجات ناقصة المفروض تتكتب. 4) تنصحه يتفاوض على إيه. متستخدمش جداول ولا عناوين كبيرة، نقط قصيرة بس، والرد كله أقل من 250 كلمة. متخترعش بنود مش مكتوبة ولا تفسير لبند مش مفهوم، ولو حاجة مش واضحة قول كده. من غير مقدمات.";
+async function handleContractText(env, chatId, st, text) {
+  await typing(env, chatId);
+  const reply = await complete(env, [{ role: "system", content: CONTRACT_SYS }, { role: "user", content: text.slice(0, 9000) }], { maxTokens: 1500 });
+  st.history.push({ role: "user", content: "[عقد] " + text.slice(0, 200) }, { role: "assistant", content: reply });
+  await putState(env, chatId, st);
+  await sendLong(env, chatId, reply);
+}
+function jsonIn(t) { const m = (t || "").match(/[\[{][\s\S]*[\]}]/); if (!m) return null; try { return JSON.parse(m[0]); } catch { return null; } }
+async function handleReplyDraft(env, chatId, st, text) {
+  await typing(env, chatId);
+  const out = await complete(env, [{ role: "system", content: "انت إرث، مساعد شخصي مصري. المستخدم حوّلك رسالة وصلتله. اعمل: السطر الأول «الرسالة بتقول:» وبعدها معناها بالعامية المصرية في جملة أو اتنين (لو الرسالة أصلاً بالعربي المصري لخصها بس). بعدين «ردّ مقترح:» وبعده رد جاهز ينسخه ويبعته، بنفس لغة الرسالة الأصلية (ولو عربي فبعامية مهذبة)، قصير ومهذب. لو الرد الإنجليزي/الأجنبي، اكتب تحته سطر «بالمصري:» بمعناه. لو الرسالة فيها سؤال محتاج قرار من المستخدم (موافقة، فلوس، ميعاد)، خلي الرد محايد ومتلتزمش بحاجة بالنيابة عنه، ونبهه في سطر لو لازم. من غير مقدمات." }, { role: "user", content: text.slice(0, 3000) }], { maxTokens: 700 });
+  await sendLong(env, chatId, out);
+}
+async function handleQuiz(env, chatId, st, topic) {
+  await typing(env, chatId);
+  let qs = null;
+  try {
+    const out = await complete(env, [{ role: "system", content: 'اعمل 5 أسئلة اختيار من متعدد بالعربي (أو بلغة المادة لو إنجليزي) من الموضوع أو النص اللي هيتبعتلك. اعتمد على النص لو موجود ومتخترعش معلومات غلط. رد JSON array بس: [{"q":"السؤال (أقل من 250 حرف)","o":["اختيار","اختيار","اختيار","اختيار"],"a":رقم الإجابة الصح من 0 لـ 3,"e":"تفسير قصير أقل من 180 حرف"}]. كل اختيار أقل من 90 حرف.' }, { role: "user", content: topic.slice(0, 6000) }], { maxTokens: 1800 });
+    qs = jsonIn(out);
+  } catch (e) { console.log("quiz: " + e.message); }
+  qs = Array.isArray(qs) ? qs.filter((x) => x && x.q && Array.isArray(x.o) && x.o.length >= 2 && x.o.length <= 4 && Number.isInteger(x.a) && x.a >= 0 && x.a < x.o.length).slice(0, 5) : [];
+  if (!qs.length) { await sendMsg(env, chatId, "معرفتش أطلع أسئلة من ده. قولي الموضوع بشكل أوضح أو ابعت النص اللي بتذاكره."); return; }
+  await sendMsg(env, chatId, `جاهز؟ ${qs.length} أسئلة، اختار الإجابة وهتعرف صح ولا غلط على طول 👇`);
+  for (const x of qs) {
+    await tg(env, "sendPoll", { chat_id: chatId, question: String(x.q).slice(0, 290), options: x.o.map((o) => String(o).slice(0, 95)), type: "quiz", correct_option_id: x.a, is_anonymous: false, explanation: String(x.e || "").slice(0, 190) || undefined });
+  }
+}
+
+async function handleVision(env, chatId, st, photo, caption, sysOverride) {
   await typing(env, chatId);
   const bytes = await tgFileBytes(env, photo.file_id);
   if (!bytes) { await sendMsg(env, chatId, "مش قادر أفتح الصورة، جرب تاني."); return; }
@@ -779,7 +808,7 @@ async function handleVision(env, chatId, st, photo, caption) {
   const b64 = btoa(bin);
   const docMode = !caption || /(اشرح|لخص|فاتور|عقد|ايه ده|إيه ده|يعني ايه|يعني إيه|مكتوب|اقرا|اقرأ|ترجم|مطلوب)/.test(caption);
   const prompt = caption || "اشرحلي الصورة دي";
-  const system = (docMode ? VISION_DOC_SYS : systemFor(st)) + "\nالتاريخ النهاردة: " + cairoNow();
+  const system = (sysOverride || (docMode ? VISION_DOC_SYS : systemFor(st))) + "\nالتاريخ النهاردة: " + cairoNow();
   let reply = null;
   if (env.GEMINI_API_KEY) {
     for (const m of ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]) {
@@ -1403,6 +1432,9 @@ async function routePlainText(env, chatId, st, text, opts) {
     const it = detectIntent(text);
     if (it) {
       if (it.kind === "expense") { await handleExpenseText(env, chatId, st, text); return null; }
+      if (it.kind === "contract") { await handleContractText(env, chatId, st, text); return null; }
+      if (it.kind === "reply") { await handleReplyDraft(env, chatId, st, text.replace(/^(ردلي على|رد على ده|اكتبلي رد على|ترجم وردلي)\s*[:：]?\s*/, "")); return null; }
+      if (it.kind === "quiz") { await handleQuiz(env, chatId, st, text.replace(/^(اختبرني|امتحني|اسألني|عايز اختبار)\s*(في|عن|من)?\s*/, "")); return null; }
       if (it.kind === "link") { await handleLinkExplain(env, chatId, st, text); return null; }
       if (it.kind === "remember") {
         const before = (st.facts || []).length;
@@ -1505,6 +1537,9 @@ async function handleLinkExplain(env, chatId, st, text) {
 
 function detectIntent(t) {
   const x = t.trim();
+  if (/(راجع|راجعلي|حلل|حللي|شوفلي|اقرالي)/.test(x.slice(0, 40)) && /(عقد|بنود|إيجار|ايجار)/.test(x) && x.length > 200) return { kind: "contract" };
+  if (/^(ردلي على|رد على ده|اكتبلي رد على|ترجم وردلي)/.test(x) && x.length > 20) return { kind: "reply" };
+  if (/^(اختبرني|امتحني|اسألني|عايز اختبار)\s*(في|عن|من)?\s*\S/.test(x)) return { kind: "quiz" };
   if (/^(صرفت|دفعت|سجل مصروف|سجلي مصروف|خدت|جبت|اشتريت)\s/.test(x) && /\d/.test(x) && x.length < 120 && !/\?|؟/.test(x)) return { kind: "expense" };
   if (/https?:\/\/\S+/.test(x) && (x.replace(/https?:\/\/\S+/g, "").trim().length < 25 || /(لخص|اشرح|ملخص|ايه ده|إيه ده|يعني ايه|قولي)/.test(x)) && !/(\.(png|jpe?g|gif|mp4|pdf|zip)(\?|$))/i.test(x)) return { kind: "link" };
   if (/(ابعتلي|ابعت لي|عايز|عاوز|فعل)/.test(x) && /(ملخص|brief)/.test(x) && /(كل يوم|يوميا|يومياً|كل صباح)/.test(x) && x.length < 150) return { kind: "brief" };
@@ -1532,6 +1567,8 @@ async function handleMessage(env, msg) {
   }
   const st = await getState(env, chatId);
   const text = (msg.text || "").trim();
+
+  if ((msg.forward_date || msg.forward_origin) && text && !text.startsWith("/") && text.length > 5) { await handleReplyDraft(env, chatId, st, text); return; }
 
   if (text.startsWith("/")) {
     const [rawCmd, ...rest] = text.split(/\s+/);
@@ -1654,6 +1691,7 @@ async function handleMessage(env, msg) {
     const best = msg.photo[msg.photo.length - 1];
     if (caption && (st.section === "edit" || EDIT_RE.test(caption))) { st.section = null; await handleEdit(env, chatId, st, best.file_id, caption); await putState(env, chatId, st); return; }
     if (!caption && st.section === "edit") { st.editPhoto = best.file_id; await putState(env, chatId, st); await sendMsg(env, chatId, "استلمت الصورة ✅ عايزني أعدّل فيها إيه؟"); return; }
+    if (caption && /(عقد|ايجار|إيجار|بنود|مخاطر|اتأكد|راجع)/.test(caption)) { await handleVision(env, chatId, st, best, caption, CONTRACT_SYS); return; }
     if (caption && /^(سجل|سجلي|مصروف|سجل مصروف)/.test(caption)) { await handleExpensePhoto(env, chatId, st, best); return; }
     if (caption) { await handleVision(env, chatId, st, best, caption); return; }
     if (st.section === "stickers") { await handleStickerMedia(env, chatId, st, msg.photo[msg.photo.length - 1].file_id, "static", ".png"); return; }
