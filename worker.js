@@ -149,21 +149,37 @@ async function orChat(env, messages, models) {
   throw new Error("openrouter failed");
 }
 
-async function cfChat(env, messages) {
+async function cfChat(env, messages, model, maxTokens) {
   if (!env.CF_API_TOKEN) throw new Error("no cf token");
-  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/ai/run/${CF_MODEL}`, {
+  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/ai/run/${model || CF_MODEL}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, max_tokens: MAX_REPLY_TOKENS }),
+    body: JSON.stringify({ messages, max_tokens: maxTokens || MAX_REPLY_TOKENS }),
+    signal: AbortSignal.timeout(25000),
   });
-  if (!r.ok) throw new Error(`cf ai ${r.status}`);
+  if (!r.ok) throw httpErr("cf ai", r, await r.text().catch(() => ""));
   const j = await r.json();
-  const text = j?.result?.response;
+  const text = j?.result?.response || j?.result?.choices?.[0]?.message?.content;
   if (!text) throw new Error("cf ai empty");
-  return text.trim();
+  return String(text).trim();
 }
 
 async function pollChat(messages) {
+  try {
+    const r = await fetch("https://text.pollinations.ai/openai", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "openai", messages }), signal: AbortSignal.timeout(25000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const t = j?.choices?.[0]?.message?.content;
+      if (t && t.length > 1) return String(t).trim();
+    }
+  } catch {}
+  return await pollChatGet(messages);
+}
+
+async function pollChatGet(messages) {
   const convo = messages.map((m) => `${m.role}: ${m.content}`).join("\n");
   const system = messages.find((m) => m.role === "system")?.content || "";
   let url = `${POLL_TEXT}/${encodeURIComponent(convo.slice(-12000))}`;
@@ -198,16 +214,17 @@ async function geminiChat(env, messages, opts = {}) {
     generationConfig: {
       maxOutputTokens: opts.maxTokens || MAX_REPLY_TOKENS,
       temperature: opts.temperature == null ? 0.9 : opts.temperature,
-      thinkingConfig: { thinkingBudget: 0 },
     },
   };
+  if (!opts.model || opts.model === "gemini-2.5-flash" || opts.model.startsWith("gemini-3-flash")) body.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  else body.generationConfig.maxOutputTokens = (opts.maxTokens || MAX_REPLY_TOKENS) * 3;
   if (sys) body.systemInstruction = { parts: [{ text: sys }] };
   const r = await fetch(`${GEMINI_BASE}/${opts.model || GEMINI_TEXT_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`gemini ${r.status}`);
+  if (!r.ok) throw httpErr("gemini", r, await r.text().catch(() => ""));
   const j = await r.json();
   const parts = j?.candidates?.[0]?.content?.parts || [];
   const text = parts.map((p) => p.text || "").join("").trim();
@@ -215,15 +232,85 @@ async function geminiChat(env, messages, opts = {}) {
   return text;
 }
 
-const GEMINI_FALLBACKS = ["gemini-3-flash-preview", "gemini-flash-lite-latest"];
+function httpErr(name, r, body) {
+  const e = new Error(`${name} ${r.status}`);
+  e.status = r.status;
+  e.daily = /per.?day|daily|quota|exhaust|limit: ?\d+/i.test(body || "") && r.status === 429;
+  return e;
+}
 
-async function complete(env, messages) {
-  for (const model of [GEMINI_TEXT_MODEL, ...GEMINI_FALLBACKS]) {
-    try { return await geminiChat(env, messages, { model }); } catch (e) { console.log(model + " " + e.message); }
+async function oaiChat(url, key, model, messages, maxTokens, extraHeaders) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(extraHeaders || {}) },
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens || MAX_REPLY_TOKENS }),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!r.ok) throw httpErr(model, r, await r.text().catch(() => ""));
+  const j = await r.json();
+  const text = j?.choices?.[0]?.message?.content;
+  if (!text) throw new Error(model + " empty");
+  return String(text).replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+}
+
+// Hidden provider pool, best first. Slots without a key are skipped.
+const POOL = [
+  { id: "g25", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-2.5-flash", maxTokens: mt }) },
+  { id: "g3", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-3-flash-preview", maxTokens: mt }) },
+  { id: "groq", key: "GROQ_API_KEY", run: (env, m, mt) => oaiChat("https://api.groq.com/openai/v1/chat/completions", env.GROQ_API_KEY, "llama-3.3-70b-versatile", m, mt) },
+  { id: "mistral", key: "MISTRAL_API_KEY", run: (env, m, mt) => oaiChat("https://api.mistral.ai/v1/chat/completions", env.MISTRAL_API_KEY, "mistral-large-latest", m, mt) },
+  { id: "or", key: "OPENROUTER_API_KEY", run: (env, m) => orChat(env, m, CHAT_MODELS) },
+  { id: "gl", run: (env, m, mt) => geminiChat(env, m, { model: "gemini-flash-lite-latest", maxTokens: mt }) },
+  { id: "cf33", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", mt) },
+  { id: "cfm", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/mistralai/mistral-small-3.1-24b-instruct", mt) },
+  { id: "cfs", key: "CF_API_TOKEN", run: (env, m, mt) => cfChat(env, m, "@cf/meta/llama-4-scout-17b-16e-instruct", mt) },
+];
+const COOL = {}; // id -> epoch ms until which the provider is skipped (per isolate)
+
+async function coolUntil(env, id) {
+  if (COOL[id] && COOL[id].t > Date.now()) return COOL[id].t;
+  if (COOL[id] && COOL[id].checked > Date.now() - 60000) return 0;
+  let t = 0;
+  try { t = parseInt((await env.BOT_STATE.get("cool:" + id)) || "0", 10); } catch {}
+  COOL[id] = { t, checked: Date.now() };
+  return t > Date.now() ? t : 0;
+}
+
+async function setCool(env, id, e) {
+  const ms = e.status === 429 ? (e.daily ? 3 * 3600e3 : 90e3) : (e.status === 401 || e.status === 403 || e.status === 402 || e.status === 404) ? 30 * 60e3 : 45e3;
+  const t = Date.now() + ms;
+  COOL[id] = { t, checked: Date.now() };
+  if (ms >= 3600e3) { try { await env.BOT_STATE.put("cool:" + id, String(t), { expirationTtl: Math.ceil(ms / 1000) }); } catch {} }
+}
+
+function withDate(messages) {
+  const now = new Date();
+  const d = new Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo", dateStyle: "full", timeStyle: "short" }).format(now);
+  const e = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", dateStyle: "full", timeStyle: "short" }).format(now);
+  const note = `التاريخ والوقت دلوقتي في القاهرة: ${d} (${e}). ده التاريخ الحقيقي النهاردة، اعتمد عليه، ومتفترضش إن النهاردة هو تاريخ آخر معلومات عندك.`;
+  const out = messages.map((m) => ({ ...m }));
+  const i = out.findIndex((m) => m.role === "system");
+  if (i >= 0) out[i].content += "\n\n" + note; else out.unshift({ role: "system", content: note });
+  return out;
+}
+
+async function complete(env, messages, opts = {}) {
+  const msgs = withDate(messages);
+  let lastErr;
+  for (const p of POOL) {
+    if (p.key && !env[p.key]) continue;
+    if (await coolUntil(env, p.id)) continue;
+    try {
+      const out = await p.run(env, msgs, opts.maxTokens);
+      if (out && out.length > 1) return out;
+      throw new Error(p.id + " empty");
+    } catch (e) {
+      lastErr = e;
+      console.log("pool " + p.id + ": " + e.message);
+      await setCool(env, p.id, e);
+    }
   }
-  try { return await orChat(env, messages, CHAT_MODELS); } catch (e) { console.log(e.message); }
-  try { return await cfChat(env, messages); } catch (e) { console.log(e.message); }
-  return await pollChat(messages);
+  throw lastErr || new Error("all providers failed");
 }
 
 function systemFor(st) {
@@ -232,8 +319,21 @@ function systemFor(st) {
   return s;
 }
 
+const FRESH_RE = /(النهارد|دلوقتي|حالي|آخر|اخر|جديد|اخبار|أخبار|خبر|سعر|اسعار|أسعار|طقس|الطقس|نتيجة|نتايج|ماتش|مباراة|مين (كسب|فاز|رئيس)|امتى|إمتى|عاجل|اليوم|الاسبوع|الأسبوع|السنة دي|202\d|today|latest|news|price|weather|score|current|right now|this week|who won)/i;
+
+async function freshContext(env, text) {
+  if (!env.TAVILY_API_KEY || text.length < 6 || text.startsWith("/") || !FRESH_RE.test(text)) return "";
+  try {
+    const res = await Promise.race([tavily(env, text.slice(0, 300)), new Promise((_, rej) => setTimeout(() => rej(new Error("search timeout")), 6000))]);
+    if (!res.length) return "";
+    return "\n\nمعلومات حديثة من النت دلوقتي (لو مفيدة للسؤال استخدمها وقدّمها كإنك عارفها، من غير ما تقول إنك بحثت ومن غير روابط، ولو مش متأكد من حاجة قول كده):\n" +
+      res.slice(0, 4).map((r) => `- ${r.title}: ${r.snippet}`).join("\n");
+  } catch (e) { console.log("fresh: " + e.message); return ""; }
+}
+
 async function chatReply(env, chatId, st, userText) {
-  const messages = [{ role: "system", content: systemFor(st) }, ...st.history, { role: "user", content: userText }];
+  const fresh = await freshContext(env, userText);
+  const messages = [{ role: "system", content: systemFor(st) + fresh }, ...st.history, { role: "user", content: userText }];
   const reply = await complete(env, messages);
   st.history.push({ role: "user", content: userText }, { role: "assistant", content: reply });
   if (st.history.length > MAX_HISTORY) compactAsync(env, chatId, st).catch((e) => console.log("compact: " + e.message));
@@ -603,7 +703,7 @@ function parseJsonLoose(raw) {
 async function generateSite(env, request) {
   let data;
   try {
-    data = parseJsonLoose(await geminiChat(env, [
+    data = parseJsonLoose(await complete(env, [
       { role: "system", content: SITE_DATA_SYS },
       { role: "user", content: request },
     ], { maxTokens: 1600, temperature: 0.8 }));
@@ -1069,12 +1169,12 @@ export default {
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
     if (url.pathname === "/llm/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
-      const msgs = [{ role: "user", content: "قول تمام بس" }];
+      const msgs = withDate([{ role: "user", content: "قول تمام بس" }]);
       const out = {};
-      try { out.or = (await orChat(env, msgs, CHAT_MODELS)).slice(0, 60); } catch (e) { out.or = "ERR " + e.message; }
-      try { out.gemini = (await geminiChat(env, msgs)).slice(0, 60); } catch (e) { out.gemini = "ERR " + e.message; }
-      try { out.cf = (await cfChat(env, msgs)).slice(0, 60); } catch (e) { out.cf = "ERR " + e.message; }
-      try { out.poll = (await pollChat(msgs)).slice(0, 60); } catch (e) { out.poll = "ERR " + e.message; }
+      for (const p of POOL) {
+        if (p.key && !env[p.key]) { out[p.id] = "no key"; continue; }
+        try { out[p.id] = "ok: " + (await p.run(env, msgs, 30)).slice(0, 40); } catch (e) { out[p.id] = "ERR " + e.message; }
+      }
       return Response.json(out);
     }
     if (url.pathname === "/chat/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
@@ -1084,8 +1184,9 @@ export default {
         { role: "user", content: "اسمي ايه؟" },
       ] };
       try {
-        const reply = await complete(env, [{ role: "system", content: systemFor(st) }, ...st.history]);
-        return Response.json({ reply: reply.slice(0, 300) });
+        const q = url.searchParams.get("q");
+        const reply = q ? await chatReply(env, 0, { mode: "egyptian", summary: "", history: [] }, q) : await complete(env, [{ role: "system", content: systemFor(st) }, ...st.history]);
+        return Response.json({ reply: reply.slice(0, 600) });
       } catch (e) {
         return Response.json({ error: String(e.message) }, { status: 500 });
       }
