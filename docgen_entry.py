@@ -73,7 +73,11 @@ def run_code(chat_id: int, payload: dict, dry: bool) -> None:
     else:
         text = "الكود طلع خطأ:\n<pre>" + html.escape((err or body)[-3000:] or "خطأ غير معروف") + "</pre>"
     for chunk in _chunks(text):
-        bot.api.send_message(chat_id, chunk)
+        res = bot.api.send_message(chat_id, chunk)
+        try:
+            print(f"DELIVERED_MESSAGE_ID={res.get('message_id')} FILE=code_text", flush=True)
+        except Exception:
+            pass
     try:
         res = bot.api.send_document(chat_id, "code.py", code.encode("utf-8"), caption="الكود نفسه 👇", mime="text/x-python")
         print(f"DELIVERED_MESSAGE_ID={res.get('message_id')} FILE=code.py", flush=True)

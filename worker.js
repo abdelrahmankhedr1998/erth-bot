@@ -422,6 +422,18 @@ async function dispatchDocJob(env, chatId, kind, payload) {
   return r.ok;
 }
 
+async function noteAck(env, chatId, res) {
+  const id = res && res.result && res.result.message_id;
+  if (!id) return;
+  try {
+    const key = `docgen:ack:${chatId}`;
+    const prev = (await env.BOT_STATE.get(key, "json")) || [];
+    const list = (Array.isArray(prev) ? prev : [prev]).filter(Boolean);
+    list.push(id);
+    await env.BOT_STATE.put(key, JSON.stringify(list.slice(-8)));
+  } catch (e) {}
+}
+
 async function handleDocument(env, chatId, st, kind, request, fromMenu) {
   if (!request) {
     const example = kind === "pdf" ? "/pdf تقرير عن أسعار الحديد الشهر ده" : "/excel جدول مصاريف شهرية بمعادلات تجميع";
@@ -430,10 +442,7 @@ async function handleDocument(env, chatId, st, kind, request, fromMenu) {
   }
   const ok = await dispatchDocJob(env, chatId, kind, request);
   const ack = await sendMsg(env, chatId, ok ? "جاري تجهيز الملف… ⏳ هيوصلك هنا خلال دقيقة." : ERROR_TEXT);
-  const ackId = ack && ack.result && ack.result.message_id;
-  if (ok && ackId) {
-    try { await env.BOT_STATE.put(`docgen:ack:${chatId}`, String(ackId)); } catch (e) {}
-  }
+  if (ok) await noteAck(env, chatId, ack);
   if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb(kind));
 }
 
@@ -608,7 +617,8 @@ async function handleSite(env, chatId, st, request, fromMenu) {
     await sendMsg(env, chatId, "اكتبلي الموقع عايزه يبقى عن إيه، مثال:\n/site صفحة شخصية باسمي فيها شغلي وطرق التواصل");
     return;
   }
-  await sendMsg(env, chatId, "بجهز الموقع… ⏳");
+  const siteAck = await sendMsg(env, chatId, "بجهز الموقع… ⏳");
+  await noteAck(env, chatId, siteAck);
   let html;
   try {
     html = await generateSite(env, request);
@@ -660,7 +670,8 @@ async function handleCode(env, chatId, st, request, fromMenu) {
     await sendMsg(env, chatId, "اكتبلي عايز كود يعمل إيه، مثال:\n/code سكربت يحسب الفايدة المركبة على 50000 بنسبة 18% لمدة 3 سنين");
     return;
   }
-  await sendMsg(env, chatId, "بكتب الكود… ⏳");
+  const writeAck = await sendMsg(env, chatId, "بكتب الكود… ⏳");
+  await noteAck(env, chatId, writeAck);
   let code;
   try {
     code = stripFences(await geminiChat(env, [
@@ -677,7 +688,8 @@ async function handleCode(env, chatId, st, request, fromMenu) {
     return;
   }
   const ok = await dispatchDocJob(env, chatId, "run", JSON.stringify({ code, request: request.slice(0, 200) }));
-  await sendMsg(env, chatId, ok ? "بشغله وأبعتلك النتيجة… ⏳" : ERROR_TEXT);
+  const ack = await sendMsg(env, chatId, ok ? "بشغله وأبعتلك النتيجة… ⏳" : ERROR_TEXT);
+  if (ok) await noteAck(env, chatId, ack);
   if (ok && fromMenu) await sendMsg(env, chatId, AGAIN_TEXT, againKb("code"));
 }
 
