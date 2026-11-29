@@ -181,10 +181,18 @@ const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 async function geminiChat(env, messages, opts = {}) {
   if (!env.GEMINI_API_KEY) throw new Error("no gemini key");
   const sys = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
-  const contents = messages.filter((m) => m.role !== "system").map((m) => ({
-    role: m.role === "assistant" ? "model" : "user",
-    parts: [{ text: String(m.content) }],
-  }));
+  const contents = [];
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    const role = m.role === "assistant" ? "model" : "user";
+    const text = String(m.content || "");
+    if (!text) continue;
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) last.parts[0].text += "\n\n" + text;
+    else contents.push({ role, parts: [{ text }] });
+  }
+  while (contents.length && contents[0].role !== "user") contents.shift();
+  if (!contents.length) throw new Error("empty prompt");
   const body = {
     contents,
     generationConfig: {
