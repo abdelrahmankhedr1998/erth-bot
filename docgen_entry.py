@@ -1,5 +1,5 @@
 """GitHub Actions entry for heavy generation jobs dispatched by the Cloudflare
-worker. Usage: python docgen_entry.py --chat-id N --kind pdf|xlsx|docx|stickers
+worker. Usage: python docgen_entry.py --chat-id N --kind pdf|xlsx|docx|stickers|montage
 --payload '<text or json>'"""
 import argparse
 import json
@@ -10,7 +10,8 @@ import bot
 import montage
 
 
-def build_and_send_montage(chat_id: int, files: list) -> None:    files = [f for f in files if f and f.get("file_id")][:10]
+def build_and_send_montage(chat_id: int, files: list) -> None:
+    files = [f for f in files if f and f.get("file_id")][:10]
     if len(files) < 2:
         bot.api.send_message(chat_id, "محتاج صورتين على الأقل عشان أعمل الفيديو.")
         return
