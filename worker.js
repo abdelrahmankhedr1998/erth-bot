@@ -720,6 +720,56 @@ async function geminiVision(env, model, b64, system, prompt) {
   return t;
 }
 
+const EXP_PROMPT = 'استخرج مصروف واحد. رد بـ JSON بس بالشكل: {"amount":رقم بالجنيه,"category":"أكل|مواصلات|فواتير|سوبرماركت|صحة|ترفيه|تعليم|ملابس|بيت|تانية","note":"وصف قصير جدًا"} . لو مفيش مبلغ واضح رد {"amount":0}. متخترعش مبلغ.';
+function cairoYMD() { return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()); }
+function parseExpJson(t) {
+  const m = (t || "").match(/\{[\s\S]*?\}/);
+  if (!m) return null;
+  try { const j = JSON.parse(m[0]); const a = Number(j.amount); if (!(a > 0) || a > 10000000) return null; return { a: Math.round(a * 100) / 100, c: String(j.category || "تانية").slice(0, 14), n: String(j.note || "").slice(0, 40) }; } catch { return null; }
+}
+async function saveExpense(env, chatId, st, e) {
+  const cur = await getState(env, chatId);
+  st.exp = cur.exp || st.exp || [];
+  st.exp.push({ d: cairoYMD(), a: e.a, c: e.c, n: e.n });
+  st.exp = st.exp.slice(-300);
+  await putState(env, chatId, st);
+  const ym = cairoYMD().slice(0, 7);
+  const tot = st.exp.filter((x) => x.d.startsWith(ym)).reduce((s, x) => s + x.a, 0);
+  await sendMsg(env, chatId, `سجلت ✅ ${e.a} جنيه — ${e.c}${e.n ? " (" + e.n + ")" : ""}\nإجمالي الشهر لحد دلوقتي: ${Math.round(tot * 100) / 100} جنيه. الملخص: /expenses`);
+}
+async function handleExpenseText(env, chatId, st, text) {
+  let e = null;
+  try { e = parseExpJson(await complete(env, [{ role: "system", content: EXP_PROMPT }, { role: "user", content: text.slice(0, 300) }], { maxTokens: 120 })); } catch (x) { console.log("exp: " + x.message); }
+  if (!e) { await sendMsg(env, chatId, "مقدرتش أحدد المبلغ. اكتبها كده: «صرفت 150 على غدا»"); return; }
+  await saveExpense(env, chatId, st, e);
+}
+async function handleExpensePhoto(env, chatId, st, photo) {
+  await typing(env, chatId);
+  const bytes = await tgFileBytes(env, photo.file_id);
+  let e = null;
+  if (bytes && env.GEMINI_API_KEY) {
+    let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
+    const b64 = btoa(bin);
+    for (const m of ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]) {
+      try { e = parseExpJson(await geminiVision(env, m, b64, EXP_PROMPT + " المبلغ هو الإجمالي النهائي المطلوب دفعه في الإيصال أو الفاتورة.", "سجل المصروف ده")); break; } catch (x) { console.log("expv: " + x.message); }
+    }
+  }
+  if (!e) { await sendMsg(env, chatId, "مقدرتش أقرا المبلغ من الصورة. اكتبه: «صرفت 150 على كذا»"); return; }
+  await saveExpense(env, chatId, st, e);
+}
+async function showExpenses(env, chatId, st) {
+  const cur = await getState(env, chatId);
+  const all = cur.exp || [];
+  const ym = cairoYMD().slice(0, 7);
+  const mo = all.filter((x) => x.d.startsWith(ym));
+  if (!mo.length) { await sendMsg(env, chatId, "لسه مفيش مصاريف متسجلة الشهر ده. اكتب «صرفت 150 على غدا» أو ابعت صورة إيصال ومعاها «سجل»."); return; }
+  const by = {}; let tot = 0;
+  for (const x of mo) { by[x.c] = (by[x.c] || 0) + x.a; tot += x.a; }
+  const lines = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([c, v]) => `• ${c}: ${Math.round(v * 100) / 100}`);
+  const days = new Date().getDate();
+  await sendMsg(env, chatId, `مصاريف الشهر ده: ${Math.round(tot * 100) / 100} جنيه (${mo.length} عملية)\n${lines.join("\n")}\nمتوسط يومي: ${Math.round(tot / days)} جنيه\n\nآخر حاجة: ${mo[mo.length - 1].a} جنيه — ${mo[mo.length - 1].c}\nلمسح الكل: /clearexpenses`);
+}
+
 async function handleVision(env, chatId, st, photo, caption) {
   await typing(env, chatId);
   const bytes = await tgFileBytes(env, photo.file_id);
@@ -1352,6 +1402,7 @@ async function routePlainText(env, chatId, st, text, opts) {
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
     if (it) {
+      if (it.kind === "expense") { await handleExpenseText(env, chatId, st, text); return null; }
       if (it.kind === "link") { await handleLinkExplain(env, chatId, st, text); return null; }
       if (it.kind === "remember") {
         const before = (st.facts || []).length;
@@ -1454,6 +1505,7 @@ async function handleLinkExplain(env, chatId, st, text) {
 
 function detectIntent(t) {
   const x = t.trim();
+  if (/^(صرفت|دفعت|سجل مصروف|سجلي مصروف|خدت|جبت|اشتريت)\s/.test(x) && /\d/.test(x) && x.length < 120 && !/\?|؟/.test(x)) return { kind: "expense" };
   if (/https?:\/\/\S+/.test(x) && (x.replace(/https?:\/\/\S+/g, "").trim().length < 25 || /(لخص|اشرح|ملخص|ايه ده|إيه ده|يعني ايه|قولي)/.test(x)) && !/(\.(png|jpe?g|gif|mp4|pdf|zip)(\?|$))/i.test(x)) return { kind: "link" };
   if (/(ابعتلي|ابعت لي|عايز|عاوز|فعل)/.test(x) && /(ملخص|brief)/.test(x) && /(كل يوم|يوميا|يومياً|كل صباح)/.test(x) && x.length < 150) return { kind: "brief" };
   if (/^افتكر\s*(إن|ان|أن)\s/.test(x) && x.length < 300) return { kind: "remember" };
@@ -1506,6 +1558,8 @@ async function handleMessage(env, msg) {
         st.section = null; await putState(env, chatId, st);
         await sendMsg(env, chatId, MENU_TEXT, menuKb(env)); return;
       case "/search": await handleSearch(env, chatId, st, argument, false); return;
+      case "/expenses": case "/مصاريفي": await showExpenses(env, chatId, st); return;
+      case "/clearexpenses": { st.exp = []; await putState(env, chatId, st); await sendMsg(env, chatId, "مسحت كل المصاريف."); return; }
       case "/memory": case "/ذاكرتي": {
         const f = st.facts || [];
         await sendMsg(env, chatId, f.length ? "اللي فاكره عنك:\n" + f.map((x, i) => `${i + 1}. ${x}`).join("\n") + "\n\nلمسح واحدة: /forget رقمها\nلمسح الكل: /forget all" : "لسه مفيش حاجة محفوظة عنك. قولي عن نفسك أو اكتب «افتكر إن ...» وأحفظها.");
@@ -1600,6 +1654,7 @@ async function handleMessage(env, msg) {
     const best = msg.photo[msg.photo.length - 1];
     if (caption && (st.section === "edit" || EDIT_RE.test(caption))) { st.section = null; await handleEdit(env, chatId, st, best.file_id, caption); await putState(env, chatId, st); return; }
     if (!caption && st.section === "edit") { st.editPhoto = best.file_id; await putState(env, chatId, st); await sendMsg(env, chatId, "استلمت الصورة ✅ عايزني أعدّل فيها إيه؟"); return; }
+    if (caption && /^(سجل|سجلي|مصروف|سجل مصروف)/.test(caption)) { await handleExpensePhoto(env, chatId, st, best); return; }
     if (caption) { await handleVision(env, chatId, st, best, caption); return; }
     if (st.section === "stickers") { await handleStickerMedia(env, chatId, st, msg.photo[msg.photo.length - 1].file_id, "static", ".png"); return; }
     if (st.section === "montage") { await handleMontageMedia(env, chatId, st, msg.photo[msg.photo.length - 1].file_id); return; }
