@@ -229,6 +229,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
                    "def ar(t):\n    return str(t)\n"
                    % (path, out_dir))
             fh.write(pre + code + "\n")
+            if payload.get("name") == "sales.csv": print("DBGCODE_BEGIN\n" + code + "\nDBGCODE_END", flush=True)
         try:
             p = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=120, cwd=work)
             out, err, rc = p.stdout, p.stderr, p.returncode
