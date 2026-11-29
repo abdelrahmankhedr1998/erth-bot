@@ -224,6 +224,7 @@ body{font-size:13.5px}
 .call .rb{width:66px;height:66px;border-radius:50%;border:1px solid var(--line);background:var(--card2);color:var(--tx);display:grid;place-items:center;cursor:pointer}
 .call .rb.on{background:#fff;color:#111}
 .call .rb.end{background:#e5484d;border:0;color:#fff}
+.vsel{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:3px;margin-top:6px}.vsel button{border:0;background:transparent;color:var(--mut);font:600 12px Cairo,system-ui;border-radius:99px;padding:5px 18px;cursor:pointer}.vsel button.on{background:rgba(217,180,90,.18);color:var(--gold2)}
 .call .lat{font-size:11px;color:var(--mut);margin-top:8px;min-height:14px}
 </style></head><body>
 <div class="top"><div class="logo">إ</div><div class="hi"><h1 id="hi">إرث</h1><p>مساعدك الشخصي</p></div></div>
@@ -352,11 +353,11 @@ function cst2(t){if(CALL){CALL.ov.querySelector('.stt').textContent=t}}
 function cline(cls,t){if(!CALL)return;var b=CALL.ov.querySelector('.cp2');var d=document.createElement('div');d.className=cls;d.textContent=t;b.appendChild(d);while(b.children.length>4)b.removeChild(b.firstChild);b.scrollTop=b.scrollHeight}
 function startCall(){if(CALL)return;if(!CID){newChat().then(startCall);return}hap('medium');var cid=CID;
  var ov=document.createElement('div');ov.className='call';
- ov.innerHTML='<div class="av2" id="cav">إ</div><h2>إرث</h2><div class="stt">بطلب الميكروفون...</div><div class="tm" id="ctm">00:00</div><canvas id="cwv" width="680" height="128"></canvas><div class="cp2"></div><div class="lat" id="clat"></div><div class="btns"><button class="rb" id="cmu">'+ic('mic',26)+'</button><button class="rb end" id="cend">'+ic('phone',26)+'</button></div>';
+ ov.innerHTML='<div class="av2" id="cav">إ</div><h2>إرث</h2><div class="stt">بطلب الميكروفون...</div><div class="tm" id="ctm">00:00</div><canvas id="cwv" width="680" height="128"></canvas><div class="cp2"></div><div class="vsel"><button data-g="f" onclick="setG(\'f\')">بنت</button><button data-g="m" onclick="setG(\'m\')">ولد</button></div><div class="lat" id="clat"></div><div class="btns"><button class="rb" id="cmu">'+ic('mic',26)+'</button><button class="rb end" id="cend">'+ic('phone',26)+'</button></div>';
  document.body.appendChild(ov);var C=CALL={cid:cid,ov:ov,t0:Date.now(),muted:false,busy:false,speaking:false,ended:false,lv:0,floor:0.008,voiced:0,quiet:0,rec:null,chunks:[],lastSend:0,n:0};
- ov.querySelector('#cend').onclick=endCall;
+ ov.querySelector('#cend').onclick=endCall;setG(getG());
  ov.querySelector('#cmu').onclick=function(){C.muted=!C.muted;if(C.stream)C.stream.getAudioTracks().forEach(function(t){t.enabled=!C.muted});this.classList.toggle('on',C.muted);this.innerHTML=ic(C.muted?'micoff':'mic',26);cst2(C.muted?'الميكروفون مكتوم':'بسمعك...')};
- ov.querySelector('#cav').onclick=function(){if(C.speaking){try{speechSynthesis.cancel()}catch(e){}if(C.audio){try{C.audio.pause()}catch(e){}}doneSpeak()}};
+ ov.querySelector('#cav').onclick=function(){if(C.speaking){C.gen++;try{speechSynthesis.cancel()}catch(e){}if(C.audio){try{C.audio.pause()}catch(e){}}doneSpeak()}};
  C.tick=setInterval(function(){var s=Math.floor((Date.now()-C.t0)/1000);var e=ov.querySelector('#ctm');if(e)e.textContent=fmtT(s)},500);
  if(DEMO){cst2('بسمعك...');cline('u','ازيك عامل ايه؟');cline('a','تمام الحمد لله، وانت؟ جاهز نشتغل؟');return}
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){cst2('الميكروفون مش متاح في الشاشة دي');return}
@@ -380,14 +381,20 @@ function sendUtt(blob){var C=CALL;window.STG='send'+(C?'':'-noC')+(C&&C.ended?'-
  fetch('/app/voice?cid='+C.cid+'&ext='+C.ext+q,{method:'POST',headers:Object.assign({'Content-Type':'application/octet-stream'},ah()),body:blob,signal:(window.AbortController?(C.ab=new AbortController()).signal:undefined)}).then(function(r){window.LASTR=r.status+' '+blob.size;return r.json()}).then(function(d){if(!CALL||C.ended)return;var net=performance.now()-C.tEnd;
   if(!d.text){C.busy=false;cst2('بسمعك... كلّمني');return}
   C.n++;addB(C.cid,'u',esc(d.text));cline('u',d.text);if(d.reply){addB(C.cid,'a',rich(d.reply));cline('a',d.reply)}
-  C.ov.querySelector('#clat').textContent='الرد وصل بعد '+(net/1000).toFixed(1).replace('.','٫')+' ثانية';window.LAT=window.LAT||[];window.LAT.push({net:Math.round(net),stt:d.stt,llm:d.llm});
+  C.ov.querySelector('#clat').textContent='الرد وصل بعد '+(net/1000).toFixed(1).replace('.','٫')+' ثانية';window.LAT=window.LAT||[];C.tSp=performance.now();window.LAT.push({net:Math.round(net),stt:d.stt,llm:d.llm});
   var t=refTitle(C.cid);if(d.reply)speak(d.reply);else{C.busy=false;cst2('بسمعك...')}}).catch(function(e){window.LASTE=String(e);C.busy=false;cst2('الاتصال ضعيف، كمّل كلام')});setTimeout(function(){if(C.busy&&!C.speaking&&C.ab){try{C.ab.abort()}catch(e){}}},20000)}
-function doneSpeak(){var C=CALL;if(!C||C.ended)return;C.speaking=false;C.busy=false;C.floor=Math.max(C.floor,0.008);cst2(C.muted?'الميكروفون مكتوم':'بسمعك... كلّمني');newRec()}
+function doneSpeak(){var C=CALL;if(!C||C.ended||!C.speaking)return;C.speaking=false;C.first=0;C.busy=false;C.floor=Math.max(C.floor,0.008);cst2(C.muted?'الميكروفون مكتوم':'بسمعك... كلّمني');newRec()}
 function arVoice(){var vs=[];try{vs=speechSynthesis.getVoices()||[]}catch(e){}var ar=vs.filter(function(v){return /^ar/i.test(v.lang)});return ar.find(function(v){return /EG/i.test(v.lang)})||ar[0]||null}
-function speak(text){var C=CALL;C.speaking=true;cst2('بتكلم...');var go=function(){if(!CALL||C.ended)return;var v=arVoice();
-  if(window.speechSynthesis&&(v||!speechSynthesis.getVoices().length)){try{speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(text);u.lang=v?v.lang:'ar-EG';if(v)u.voice=v;u.rate=1.05;u.onend=doneSpeak;u.onerror=doneSpeak;speechSynthesis.speak(u);return}catch(e){}}
-  fetch('/app/tts',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},ah()),body:JSON.stringify({text:text.slice(0,400)})}).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(b){var a=new Audio(URL.createObjectURL(b));C.audio=a;a.onended=doneSpeak;a.onerror=doneSpeak;return a.play()}).catch(function(){cst2('مفيش صوت عربي على الجهاز ده، الرد مكتوب فوق');setTimeout(doneSpeak,1500)})};
- if(window.speechSynthesis&&!speechSynthesis.getVoices().length){var d=false;var f=function(){if(!d){d=true;go()}};try{speechSynthesis.onvoiceschanged=f}catch(e){}setTimeout(f,700)}else go()}
+function sentences(t){var p=String(t).replace(/\s+/g,' ').match(/[^.!؟?\n]+[.!؟?]*/g)||[t];p=p.reduce(function(a,x){if(x.length>60){var q=x.match(/[^،,]+[،,]?/g)||[x];var cur='';q.forEach(function(y){if(cur&&(cur+y).length>55){a.push(cur);cur=y}else cur+=y});if(cur)a.push(cur)}else a.push(x);return a},[]);var o=[];p.forEach(function(x){x=x.trim();if(!x)return;if(o.length&&(o[o.length-1].length<14))o[o.length-1]+=' '+x;else o.push(x)});return o}
+function getG(){try{return localStorage.getItem('erth_voice')||'f'}catch(e){return 'f'}}
+function setG(g){try{localStorage.setItem('erth_voice',g)}catch(e){}var b=document.querySelectorAll('.vsel button');b.forEach(function(x){x.classList.toggle('on',x.dataset.g===g)});hap('light')}
+function fetchClip(txt){return fetch('/app/tts'+(Q.length>1?'?'+Q.slice(1):''),{method:'POST',headers:Object.assign({'Content-Type':'application/json'},ah()),body:JSON.stringify({text:txt,g:getG()})}).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(b){return URL.createObjectURL(b)})}
+function speak(text){var C=CALL;C.speaking=true;var gen=C.gen=(C.gen||0)+1;cst2('بتكلم...');var S=sentences(text).slice(0,5);var clips=S.map(function(x){return null});
+ function get(i){if(!clips[i])clips[i]=fetchClip(S[i]);return clips[i]}
+ function fallback(i){if(!CALL||C.ended||C.gen!==gen)return;var rest=S.slice(i).join(' ');var v=arVoice();if(window.speechSynthesis&&v){try{speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(rest);u.lang=v.lang;u.voice=v;u.onend=doneSpeak;u.onerror=doneSpeak;speechSynthesis.speak(u);return}catch(e){}}cst2('الصوت مش متاح دلوقتي، الرد مكتوب فوق');setTimeout(doneSpeak,1500)}
+ function play(i){if(!CALL||C.ended||C.gen!==gen)return;if(i>=S.length){doneSpeak();return}
+  get(i).then(function(u){if(!CALL||C.ended||C.gen!==gen)return;if(i+1<S.length)get(i+1).catch(function(){});if(!C.first){C.first=1;window.LAT[window.LAT.length-1].tts=Math.round(performance.now()-C.tSp)}var a=new Audio(u);C.audio=a;a.onended=function(){play(i+1)};a.onerror=function(){fallback(i)};var p=a.play();if(p&&p.catch)p.catch(function(){fallback(i)})}).catch(function(){fallback(i)})}
+ play(0)}
 function endCall(){var C=CALL;if(!C)return;C.ended=true;clearInterval(C.tick);clearInterval(C.vad);try{speechSynthesis.cancel()}catch(e){}try{if(C.audio)C.audio.pause()}catch(e){}try{if(C.rec){C.rec.onstop=null;C.rec.stop()}}catch(e){}if(C.stream)C.stream.getTracks().forEach(function(t){t.stop()});try{C.ac.close()}catch(e){}var s=Math.floor((Date.now()-C.t0)/1000);C.ov.remove();CALL=null;hap('medium');if(C.n)addB(C.cid,'f','📞 مكالمة '+fmtT(s)+' · '+nf(C.n)+' رد')}
 function scrollEnd(el){el.scrollTop=el.scrollHeight}
 function addB(cid,cls,html){var el=cst(cid).el;var d=document.createElement('div');d.className='b '+cls;d.innerHTML=html;el.appendChild(d);scrollEnd(el);return d}
