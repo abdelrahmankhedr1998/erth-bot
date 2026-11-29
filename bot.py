@@ -32,6 +32,7 @@ import time
 from flask import Flask, jsonify, request
 
 import ai
+import docxgen
 import pdfgen
 import state
 import xlsxgen
@@ -80,20 +81,9 @@ app = Flask(__name__)
 
 # --------------------------------------------------------------------------- copy
 
-WELCOME = (
-    "أهلًا بيك 👋 أنا مساعدك الشخصي.\n\n"
-    "🗣 <b>كلام:</b> اكتبلي أي حاجة بالمصري وهرد عليك، اسألني في أي موضوع.\n"
-    "🎨 <b>صور من وصف:</b> ابعت /imagine وبعدها وصف الصورة، أو اكتب «ارسم قطة في وسط البلد» وأنا أعملهالك.\n"
-    "🖼 <b>فهم الصور:</b> ابعتلي صورة ومعاها سؤال في نفس الرسالة وأنا أجاوبك عنها.\n"
-    "📄 <b>ملفات PDF:</b> اكتب /pdf وبعدها المطلوب، أو قول «اعملي ملف PDF فيه ...».\n"
-    "📊 <b>ملفات Excel:</b> اكتب /excel وبعدها المطلوب، وهعملك ملف بمعادلات شغالة.\n"
-    "🩹 <b>ستيكرات واتساب:</b> ابعت صور من غير كلام، ولما تخلص ابعت /done وهبعتلك باكدج جاهز.\n\n"
-    "/mode مصري أو فصحى — اختيار طريقة الكلام\n"
-    "/new — بداية محادثة جديدة من الصفر\n"
-    "/help — الشرح ده تاني"
-)
+WELCOME = "أنا إيرث، صاحبك ومساعدك 👋 اكتبلي أي حاجة، أو اختار قسم:"
 
-UNKNOWN_TEXT = "مش فاهم الأمر ده. ابعت /help وهقولك أعرف أعمل إيه."
+UNKNOWN_TEXT = "مش فاهم الأمر ده، ابعت /menu"
 
 NO_TOKEN = "البوت مش متظبط: التوكن ناقص على السيرفر."
 
@@ -110,36 +100,38 @@ ERROR_TEXT = "حصل خطأ غير متوقع، جرب تاني."
 
 # --------------------------------------------------------------------------- menu
 
-MENU_TEXT = "دي كل حاجة أعرف أعملها، اختار اللي عايزه 👇"
+MENU_TEXT = "اختار قسم:"
 
 SECTION_PROMPTS = {
-    "chat": "اتفضل يا صاحبي، احكيلي أو اسألني أي حاجة 👇",
-    "image": "ابعت وصف الصورة اللي عايزها 🎨",
-    "pdf": "اكتب موضوع ملف الـ PDF أو المحتوى اللي عايزه 📄",
-    "xlsx": "اكتب المطلوب في ملف الإكسل 📊",
-    "stickers": "ابعت الصور أو الفيديوهات اللي عايز تحولها ستيكرات 🩹 ولما تخلص ابعت /done",
+    "chat": "اتفضل، احكيلي أو اسألني أي حاجة",
+    "image": "اكتب وصف الصورة اللي عايزها",
+    "pdf": "اكتب موضوع ملف الـ PDF",
+    "xlsx": "اكتب المطلوب في ملف الإكسل",
+    "docx": "اكتب موضوع ملف الوورد",
+    "stickers": "ابعت الصور أو الفيديوهات، ولما تخلص ابعت /done",
 }
 
-SOON_TEXT = "لسه شغالين عليها 🙌 مواقع الويب والصوت جايين قريب."
+SOON_TEXT = "لسه شغالين عليها، جاية قريب."
 
 AGAIN_TEXT = "عايز حاجة تانية؟"
 
 
 def menu_keyboard() -> dict:
     return {"inline_keyboard": [
-        [{"text": "🗣 كلام مع إيرث", "callback_data": "m:chat"}],
-        [{"text": "🎨 صور من وصف", "callback_data": "m:image"}],
-        [{"text": "📄 ملف PDF", "callback_data": "m:pdf"}],
-        [{"text": "📊 ملف إكسل", "callback_data": "m:xlsx"}],
-        [{"text": "🩹 ستيكرات واتساب", "callback_data": "m:stickers"}],
-        [{"text": "🔜 المزيد: موقع ويب وصوت (قريب)", "callback_data": "m:soon"}],
+        [{"text": "كلام", "callback_data": "m:chat"}],
+        [{"text": "صورة من وصف", "callback_data": "m:image"}],
+        [{"text": "ملف PDF", "callback_data": "m:pdf"}],
+        [{"text": "ملف إكسل", "callback_data": "m:xlsx"}],
+        [{"text": "ملف وورد", "callback_data": "m:docx"}],
+        [{"text": "ستيكرات", "callback_data": "m:stickers"}],
+        [{"text": "قريبًا: صوت، فيديو، كودينج، مونتاج", "callback_data": "m:soon"}],
     ]}
 
 
 def again_keyboard(section: str) -> dict:
     return {"inline_keyboard": [[
-        {"text": "🔁 حاجة تانية", "callback_data": f"m:{section}"},
-        {"text": "📋 القائمة", "callback_data": "m:menu"},
+        {"text": "حاجة تانية", "callback_data": f"m:{section}"},
+        {"text": "القائمة", "callback_data": "m:menu"},
     ]]}
 
 
@@ -195,6 +187,11 @@ DOC_TRIGGERS = {
         "اعملي ملف اكسل", "اعمل ملف اكسل", "عايز ملف اكسل", "عاوز ملف اكسل",
         "اعملي اكسل", "اعمل اكسل", "عايز اكسل", "عاوز اكسل",
         "اعملي ملف excel", "ملف اكسل", "ملف excel", "make an excel", "create an excel",
+    ],
+    "docx": [
+        "اعملي ملف وورد", "اعمل ملف وورد", "عايز ملف وورد", "عاوز ملف وورد",
+        "اعملي وورد", "اعمل وورد", "عايز وورد", "عاوز وورد",
+        "اعملي ملف word", "ملف وورد", "ملف word", "make a word doc", "create a word doc",
     ],
 }
 MACRO_RE = re.compile(r"ماكرو|vba|macro", re.I)
@@ -467,12 +464,17 @@ def handle_document(chat_id: int, kind: str, request_text: str, from_menu: bool 
             spec = pdfgen.parse_spec(raw)
             blob = pdfgen.render_pdf(spec)
             filename = pdfgen.safe_filename(spec.get("title"), ".pdf", "document.pdf")
-            caption = "📄 الملف جاهز"
+            caption = "الملف جاهز ✅"
+        elif kind == "docx":
+            spec = docxgen.parse_spec(raw)
+            blob = docxgen.render_docx(spec)
+            filename = docxgen.safe_filename(spec.get("title"), ".docx", "document.docx")
+            caption = "الملف جاهز ✅"
         else:
             spec = xlsxgen.parse_spec(raw)
             blob = xlsxgen.build_workbook(spec)
             filename = pdfgen.safe_filename(spec.get("filename_hint"), ".xlsx", "workbook.xlsx")
-            caption = "📊 ملف الإكسل جاهز — المعادلات بتحسب لما تفتحه في Excel"
+            caption = "الملف جاهز — المعادلات بتحسب أول ما تفتحه في Excel ✅"
     except Exception:
         log.exception("document build failed")
         api.send_message(chat_id, "معرفتش أجهز الملف من المحتوى، جرب تصيغ الطلب بطريقة تانية.")
@@ -508,7 +510,16 @@ def handle_message(msg: dict) -> None:
         elif command == "/menu":
             send_menu(chat_id)
         elif command in ("/imagine", "/صورة"):
-            handle_imagine(chat_id, argument)
+            if argument:
+                handle_imagine(chat_id, argument)
+            else:
+                ai.set_section(chat_id, "image")
+                api.send_message(chat_id, SECTION_PROMPTS["image"])
+        elif command == "/text":
+            ai.set_section(chat_id, "chat")
+            api.send_message(chat_id, SECTION_PROMPTS["chat"])
+        elif command in ("/audio", "/videos", "/coding", "/montage"):
+            api.send_message(chat_id, SOON_TEXT)
         elif command == "/mode":
             mode = ai.set_mode(chat_id, argument)
             if mode == "egyptian":
@@ -518,9 +529,23 @@ def handle_message(msg: dict) -> None:
             else:
                 api.send_message(chat_id, "اكتب /mode مصري أو /mode فصحى")
         elif command == "/pdf":
-            handle_document(chat_id, "pdf", argument)
+            if argument:
+                handle_document(chat_id, "pdf", argument)
+            else:
+                ai.set_section(chat_id, "pdf")
+                api.send_message(chat_id, SECTION_PROMPTS["pdf"])
         elif command in ("/excel", "/xlsx"):
-            handle_document(chat_id, "xlsx", argument)
+            if argument:
+                handle_document(chat_id, "xlsx", argument)
+            else:
+                ai.set_section(chat_id, "xlsx")
+                api.send_message(chat_id, SECTION_PROMPTS["xlsx"])
+        elif command in ("/word", "/docx"):
+            if argument:
+                handle_document(chat_id, "docx", argument)
+            else:
+                ai.set_section(chat_id, "docx")
+                api.send_message(chat_id, SECTION_PROMPTS["docx"])
         elif command in ("/new", "/newchat", "/reset"):
             ai.reset_history(chat_id)
             api.send_message(chat_id, "بدأنا محادثة جديدة من الصفر. اتفضل 👌")
@@ -575,16 +600,16 @@ def handle_message(msg: dict) -> None:
         return
 
     if msg.get("voice") or msg.get("audio") or msg.get("video_note"):
-        api.send_message(chat_id, "الصوتيات لسه جاية قريب 🎙 دلوقتي ابعتلي كلام مكتوب أو صورة.")
+        api.send_message(chat_id, "الصوت لسه جاي قريب. ابعتلي كتابة أو صورة.")
         return
 
     if text:
         section = ai.get_section(chat_id)
         doc = extract_doc_request(text)
         if doc is not None:
-            handle_document(chat_id, doc[0], doc[1], from_menu=section in ("pdf", "xlsx"))
+            handle_document(chat_id, doc[0], doc[1], from_menu=section in ("pdf", "xlsx", "docx"))
             return
-        if section in ("pdf", "xlsx"):
+        if section in ("pdf", "xlsx", "docx"):
             handle_document(chat_id, section, text, from_menu=True)
             return
         prompt = extract_image_prompt(text)
