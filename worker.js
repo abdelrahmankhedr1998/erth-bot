@@ -2086,6 +2086,81 @@ async function adminCommand(env, chatId, cmd, arg) {
   }
 }
 
+
+const APP_URL = "https://erth-bot.erth-bot.workers.dev/app";
+const APP_CMDS = new Set(["", "/imagine", "/search", "/pdf", "/excel", "/word", "/site", "/video", "/code", "/edit", "/history", "/new"]);
+async function hmac(keyBytes, msg) {
+  const k = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(msg)));
+}
+async function appAuth(env, request, url) {
+  const adm = request.headers.get("x-admin") === env.WEBHOOK_SECRET && url.searchParams.get("chat_id");
+  if (adm) return { id: String(adm), name: "" };
+  const init = request.headers.get("X-Init") || "";
+  if (!init) return null;
+  const p = new URLSearchParams(init); const hash = p.get("hash"); p.delete("hash");
+  const dcs = [...p.entries()].map(([k, v]) => k + "=" + v).sort().join("\n");
+  const secret = await hmac(new TextEncoder().encode("WebAppData"), env.BOT_TOKEN);
+  const calc = [...(await hmac(secret, dcs))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (!hash || calc !== hash) return null;
+  if (Date.now() / 1000 - Number(p.get("auth_date") || 0) > 86400) return null;
+  let u = {}; try { u = JSON.parse(p.get("user") || "{}"); } catch {}
+  if (!u.id) return null;
+  return { id: String(u.id), name: String(u.first_name || "").slice(0, 20) };
+}
+async function appApi(env, request, url) {
+  const au = await appAuth(env, request, url);
+  if (!au) return Response.json({ error: "auth" }, { status: 401 });
+  const b = await request.json().catch(() => ({})); const chatId = au.id; const st = await getState(env, chatId);
+  if (st.cur) CUR.set(String(chatId), st.cur);
+  const A = b.a;
+  if (A === "home") {
+    const idx = ((await doj(env, chatId, "/cv/index")) || []).filter((e) => e.n > 0);
+    const cur = idx.find((e) => e.id === st.cur);
+    const rem = (await chatStub(env, chatId).fetch("https://do/remind/list").then((x) => x.json()).catch(() => [])) || [];
+    return Response.json({ name: au.name, cur: cur && cur.title ? cur.title : "", hist: idx.length, rem: rem.length, cli: ((st.crm && st.crm.c) || []).length });
+  }
+  if (A === "history") {
+    const idx = ((await doj(env, chatId, "/cv/index")) || []).filter((e) => e.n > 0).sort((x, y) => y.upd - x.upd).slice(0, 30);
+    return Response.json({ items: idx.map((e) => ({ id: e.id, title: e.title || "", n: e.n, when: dstr(e.upd), cur: e.id === st.cur })) });
+  }
+  if (A === "open" && b.id) { await openConv(env, chatId, st, String(b.id)); return Response.json({ ok: true }); }
+  if (A === "export" && b.id) { await exportConv(env, chatId, String(b.id)); return Response.json({ ok: true }); }
+  if (A === "del" && b.id) {
+    const id = String(b.id); await doj(env, chatId, "/cv/del?id=" + id);
+    if (st.cur === id) { st.cur = null; st.history = []; await putState(env, chatId, st); CUR.delete(String(chatId)); }
+    return Response.json({ ok: true });
+  }
+  if (A === "exp") {
+    const ym = cairoYMD().slice(0, 7); const mo = (st.exp || []).filter((x) => x.d.startsWith(ym)); const by = {}; let tot = 0;
+    for (const x of mo) { by[x.c] = (by[x.c] || 0) + x.a; tot += x.a; }
+    return Response.json({ n: mo.length, total: Math.round(tot), cats: Object.entries(by).sort((x, y) => y[1] - x[1]).map(([c, v]) => [c, Math.round(v)]) });
+  }
+  if (A === "deals") {
+    const d = ((st.crm && st.crm.d) || []).slice().reverse(); const ex = d.filter((x) => x.st !== "lost").reduce((s, x) => s + (x.comm || 0), 0); const won = d.filter((x) => x.st === "won").reduce((s, x) => s + (x.comm || 0), 0);
+    return Response.json({ items: d.slice(0, 30), exp: Math.round(ex), won: Math.round(won) });
+  }
+  if (A === "deal" && b.id && (b.s === "won" || b.s === "lost")) {
+    const x = ((st.crm && st.crm.d) || []).find((y) => y.id === b.id); if (x) { x.st = b.s; await putState(env, chatId, st); }
+    return Response.json({ ok: true });
+  }
+  if (A === "clients") return Response.json({ items: ((st.crm && st.crm.c) || []).slice().reverse().slice(0, 50).map((x) => ({ n: x.n, ph: x.ph, need: x.need })) });
+  if (A === "rem") {
+    const l = (await chatStub(env, chatId).fetch("https://do/remind/list").then((x) => x.json()).catch(() => [])) || [];
+    return Response.json({ items: l.sort((x, y) => x.at - y.at).map((r) => ({ text: r.text, when: whenText(r.at) })) });
+  }
+  if (A === "go") {
+    const cmd = String(b.cmd || ""); if (!APP_CMDS.has(cmd)) return Response.json({ error: "cmd" }, { status: 400 });
+    if (cmd) await handleMessage(env, { chat: { id: Number(chatId) }, text: cmd, from: { id: Number(chatId) } });
+    return Response.json({ ok: true });
+  }
+  return Response.json({ error: "a" }, { status: 400 });
+}
+
+// APP_HTML_BEGIN
+const APP_HTML = "<!doctype html>\n<html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no\">\n<title>إرث</title>\n<script src=\"https://telegram.org/js/telegram-web-app.js\"></script>\n<link href=\"https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap\" rel=\"stylesheet\">\n<style>\n:root{--bg:#0a0b0f;--card:#14161d;--card2:#1b1e28;--line:#262a37;--gold:#d9b45a;--gold2:#f3dc9b;--tx:#f2efe6;--mut:#8d909c;--ok:#4fd18b;--bad:#ef6b6b}\n*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}\nhtml,body{margin:0;background:var(--bg);color:var(--tx);font-family:Cairo,system-ui,-apple-system,\"Segoe UI\",Tahoma,sans-serif;overscroll-behavior:none}\nbody{min-height:100vh;padding-bottom:92px;background:radial-gradient(900px 420px at 80% -10%,rgba(217,180,90,.16),transparent 60%),radial-gradient(700px 400px at -10% 10%,rgba(90,120,217,.10),transparent 60%),var(--bg)}\n.top{padding:22px 20px 6px;display:flex;align-items:center;gap:14px}\n.logo{width:54px;height:54px;border-radius:18px;background:linear-gradient(145deg,#2a2412,#0f0f12);border:1px solid rgba(217,180,90,.5);display:grid;place-items:center;font-size:30px;font-weight:800;color:var(--gold);box-shadow:0 8px 30px rgba(217,180,90,.18)}\n.hi h1{margin:0;font-size:22px;font-weight:800;letter-spacing:.2px}\n.hi p{margin:2px 0 0;color:var(--mut);font-size:13px}\n.page{display:none;padding:10px 16px 0;animation:in .28s ease}\n.page.on{display:block}\n@keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}\n.hero{margin-top:12px;border-radius:24px;padding:18px;background:linear-gradient(135deg,rgba(217,180,90,.22),rgba(217,180,90,.05) 55%,rgba(20,22,29,.9));border:1px solid rgba(217,180,90,.35);position:relative;overflow:hidden}\n.hero small{color:var(--gold2);opacity:.85;font-size:12px}\n.hero b{display:block;font-size:17px;margin:6px 0 14px;line-height:1.5}\n.btn{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:14px;padding:11px 18px;font:600 14px Cairo,system-ui;color:#201a08;background:linear-gradient(135deg,var(--gold2),var(--gold));box-shadow:0 6px 20px rgba(217,180,90,.25);cursor:pointer}\n.btn.ghost{background:var(--card2);color:var(--tx);box-shadow:none;border:1px solid var(--line)}\n.sec{margin:22px 4px 10px;font-size:14px;color:var(--gold2);font-weight:600;letter-spacing:.3px}\n.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}\n.tile{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;min-height:92px;display:flex;flex-direction:column;justify-content:space-between;transition:.15s transform,.15s border-color;cursor:pointer}\n.tile:active{transform:scale(.96);border-color:var(--gold)}\n.tile i{font-style:normal;font-size:26px}\n.tile b{font-size:15px;font-weight:600}\n.tile span{font-size:11.5px;color:var(--mut);line-height:1.4}\n.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}\n.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 8px;text-align:center}\n.stat b{display:block;font-size:19px;color:var(--gold2)}\n.stat span{font-size:11px;color:var(--mut)}\n.row{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:13px 14px;margin-bottom:9px;display:flex;align-items:center;gap:10px}\n.row .m{flex:1;min-width:0}\n.row .m b{display:block;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.row .m span{font-size:12px;color:var(--mut)}\n.ico{width:38px;height:38px;border-radius:12px;background:var(--card2);display:grid;place-items:center;font-size:18px;flex:none}\n.sm{border:0;background:var(--card2);color:var(--tx);border-radius:11px;width:36px;height:36px;font-size:16px;cursor:pointer;border:1px solid var(--line)}\n.sm.bad{color:var(--bad)}\n.empty{text-align:center;color:var(--mut);padding:50px 20px;font-size:14px;line-height:1.8}\n.empty i{display:block;font-style:normal;font-size:40px;margin-bottom:6px;opacity:.8}\n.tot{border-radius:22px;padding:18px;background:var(--card);border:1px solid var(--line);margin-bottom:12px}\n.tot b{font-size:30px;color:var(--gold2);display:block}\n.tot span{color:var(--mut);font-size:12.5px}\n.bar{height:8px;border-radius:6px;background:var(--card2);margin-top:6px;overflow:hidden}\n.bar div{height:100%;background:linear-gradient(90deg,var(--gold),var(--gold2));border-radius:6px}\n.tabs{position:fixed;bottom:0;left:0;right:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:rgba(10,11,15,.88);backdrop-filter:blur(16px);border-top:1px solid var(--line);display:flex;gap:6px;z-index:9}\n.tab{flex:1;text-align:center;padding:8px 0;border-radius:14px;color:var(--mut);font-size:11.5px;cursor:pointer;transition:.2s}\n.tab i{display:block;font-style:normal;font-size:20px;margin-bottom:1px}\n.tab.on{color:var(--gold2);background:rgba(217,180,90,.12)}\n.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;background:var(--card2);color:var(--mut)}\n.pill.ok{color:var(--ok)}.pill.bad{color:var(--bad)}\n.skel{height:64px;border-radius:18px;margin-bottom:9px;background:linear-gradient(90deg,var(--card),var(--card2),var(--card));background-size:200% 100%;animation:sk 1.2s infinite}\n@keyframes sk{to{background-position:-200% 0}}\n</style></head><body>\n<div class=\"top\"><div class=\"logo\">إ</div><div class=\"hi\"><h1 id=\"hi\">إرث</h1><p>مساعدك الشخصي</p></div></div>\n\n<div class=\"page on\" id=\"p-home\">\n <div class=\"hero\" id=\"hero\"><small>كمّل من وقفت</small><b id=\"heroT\">ابدأ محادثة جديدة</b><button class=\"btn\" onclick=\"go('')\">💬 افتح الشات</button></div>\n <div class=\"stats\" id=\"stats\"></div>\n <div class=\"sec\">اعمل حاجة دلوقتي</div>\n <div class=\"grid\" id=\"tools\"></div>\n</div>\n<div class=\"page\" id=\"p-hist\"><div class=\"sec\">محادثاتك</div><div id=\"histL\"></div></div>\n<div class=\"page\" id=\"p-work\">\n <div class=\"sec\">المصاريف</div><div id=\"expL\"></div>\n <div class=\"sec\">الصفقات</div><div id=\"dealL\"></div>\n <div class=\"sec\">العملاء</div><div id=\"cliL\"></div>\n <div class=\"sec\">التذكيرات</div><div id=\"remL\"></div>\n</div>\n\n<div class=\"tabs\">\n <div class=\"tab on\" data-p=\"home\"><i>🏠</i>الرئيسية</div>\n <div class=\"tab\" data-p=\"hist\"><i>🕘</i>السجل</div>\n <div class=\"tab\" data-p=\"work\"><i>🗂</i>شغلي</div>\n</div>\n<script>\nvar TG=window.Telegram&&Telegram.WebApp;if(TG){TG.ready();TG.expand();try{TG.setHeaderColor('#0a0b0f');TG.setBackgroundColor('#0a0b0f')}catch(e){}}\nvar Q=location.search||'';\nfunction hap(t){try{TG.HapticFeedback.impactOccurred(t||'light')}catch(e){}}\nfunction api(a,x){var h={'Content-Type':'application/json'};if(TG&&TG.initData)h['X-Init']=TG.initData;\n return fetch('/app/api'+Q,{method:'POST',headers:h,body:JSON.stringify(Object.assign({a:a},x||{}))}).then(function(r){return r.json()})}\nfunction esc(s){return String(s==null?'':s).replace(/[&<>\"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]})}\nfunction nf(n){return Number(n).toLocaleString('ar-EG')}\nvar TOOLS=[['/imagine','🎨','صورة من وصف','ارسم أي فكرة'],['/search','🔍','بحث في النت','إجابة بمصادر حقيقية'],['/pdf','📄','ملف PDF','تقرير جاهز'],['/excel','📊','إكسل','جدول وحسابات'],['/word','📝','وورد','مستند منسق'],['/site','🌐','موقع','صفحة كاملة'],['/video','🎬','فيديو','من صورك'],['/code','💻','كود','اكتب وشغّل'],['/edit','✏️','تعديل صورة','بالوصف'],['/history','🕘','السجل','كل محادثاتك']];\nfunction go(cmd){hap('medium');api('go',{cmd:cmd}).then(function(){if(TG)TG.close()})}\ndocument.getElementById('tools').innerHTML=TOOLS.map(function(t){return '<div class=\"tile\" onclick=\"go(\\''+t[0]+'\\')\"><i>'+t[1]+'</i><div><b>'+t[2]+'</b><br><span>'+t[3]+'</span></div></div>'}).join('');\nfunction show(p){document.querySelectorAll('.page').forEach(function(e){e.classList.toggle('on',e.id==='p-'+p)});document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.dataset.p===p)});hap('light');window.scrollTo(0,0);if(p==='hist')loadHist();if(p==='work')loadWork();}\ndocument.querySelectorAll('.tab').forEach(function(e){e.onclick=function(){show(e.dataset.p)}});\nfunction loadHome(){api('home').then(function(d){if(d.error)return;if(d.name)document.getElementById('hi').textContent='أهلاً '+d.name;\n if(d.cur)document.getElementById('heroT').textContent=d.cur;\n document.getElementById('stats').innerHTML=[['محادثات',d.hist],['تذكيرات',d.rem],['عملاء',d.cli]].map(function(s){return '<div class=\"stat\"><b>'+nf(s[1])+'</b><span>'+s[0]+'</span></div>'}).join('')})}\nfunction loadHist(){var L=document.getElementById('histL');L.innerHTML='<div class=\"skel\"></div><div class=\"skel\"></div><div class=\"skel\"></div>';\n api('history').then(function(d){var a=d.items||[];if(!a.length){L.innerHTML='<div class=\"empty\"><i>🕘</i>لسه مفيش محادثات.<br>كل محادثة هتتحفظ هنا تلقائياً.</div>';return}\n L.innerHTML=a.map(function(e){return '<div class=\"row\"><div class=\"ico\">'+(e.cur?'✅':'💬')+'</div><div class=\"m\" onclick=\"openC(\\''+e.id+'\\')\"><b>'+esc(e.title||'محادثة')+'</b><span>'+esc(e.when)+' · '+nf(e.n)+' رسالة</span></div><button class=\"sm\" onclick=\"exp1(\\''+e.id+'\\')\">📄</button><button class=\"sm bad\" onclick=\"del1(\\''+e.id+'\\')\">🗑</button></div>'}).join('')})}\nfunction openC(id){hap('medium');api('open',{id:id}).then(function(){if(TG)TG.close()})}\nfunction exp1(id){hap();api('export',{id:id}).then(function(){if(TG)TG.close()})}\nfunction del1(id){var f=function(){api('del',{id:id}).then(loadHist)};if(TG&&TG.showConfirm)TG.showConfirm('أحذف المحادثة نهائياً؟ مش هتقدر ترجعها.',function(ok){if(ok)f()});else if(confirm('أحذف نهائياً؟'))f()}\nfunction loadWork(){\n api('exp').then(function(d){var E=document.getElementById('expL');if(!d.n){E.innerHTML='<div class=\"empty\"><i>💸</i>اكتب في الشات «صرفت 150 على غدا»<br>وهتظهر هنا.</div>';return}\n  var mx=d.cats.length?d.cats[0][1]:1;E.innerHTML='<div class=\"tot\"><b>'+nf(d.total)+' جنيه</b><span>مصاريف الشهر · '+nf(d.n)+' عملية</span></div>'+d.cats.map(function(c){return '<div class=\"row\"><div class=\"m\"><b>'+esc(c[0])+' · '+nf(c[1])+'</b><div class=\"bar\"><div style=\"width:'+Math.round(c[1]/mx*100)+'%\"></div></div></div></div>'}).join('')});\n api('deals').then(function(d){var D=document.getElementById('dealL');if(!d.items.length){D.innerHTML='<div class=\"empty\"><i>🤝</i>اكتب «صفقة: شقة التجمع بـ 3 مليون عمولة 2.5%»</div>';return}\n  D.innerHTML='<div class=\"tot\"><b>'+nf(d.exp)+' جنيه</b><span>عمولة متوقعة · محققة '+nf(d.won)+'</span></div>'+d.items.map(function(x){return '<div class=\"row\"><div class=\"ico\">'+(x.st==='won'?'✅':x.st==='lost'?'❌':'⏳')+'</div><div class=\"m\"><b>'+esc(x.what||x.who)+'</b><span>'+esc(x.who)+' · '+nf(x.v)+' · عمولة '+nf(x.comm)+'</span></div>'+(x.st==='open'?'<button class=\"sm\" onclick=\"ds(\\''+x.id+'\\',\\'won\\')\">✅</button><button class=\"sm bad\" onclick=\"ds(\\''+x.id+'\\',\\'lost\\')\">❌</button>':'')+'</div>'}).join('')});\n api('clients').then(function(d){var C=document.getElementById('cliL');if(!d.items.length){C.innerHTML='<div class=\"empty\"><i>👤</i>اكتب «عميل جديد: أحمد 0100... عايز شقة في التجمع»</div>';return}\n  C.innerHTML=d.items.map(function(x){return '<div class=\"row\"><div class=\"ico\">👤</div><div class=\"m\"><b>'+esc(x.n)+'</b><span>'+esc([x.ph,x.need].filter(Boolean).join(' · '))+'</span></div></div>'}).join('')});\n api('rem').then(function(d){var R=document.getElementById('remL');if(!d.items.length){R.innerHTML='<div class=\"empty\"><i>⏰</i>قولي «فكرني بكرة الساعة 5 أكلم أحمد»</div>';return}\n  R.innerHTML=d.items.map(function(x){return '<div class=\"row\"><div class=\"ico\">⏰</div><div class=\"m\"><b>'+esc(x.text)+'</b><span>'+esc(x.when)+'</span></div></div>'}).join('')})}\nfunction ds(id,s){hap('medium');api('deal',{id:id,s:s}).then(loadWork)}\nloadHome();\n</script></body></html>\n";
+// APP_HTML_END
+
 async function setupProfile(env) {
   const pub = [
     ["start", "ابدأ"], ["help", "إزاي تستخدمني"], ["menu", "القائمة"], ["imagine", "صورة من وصف"], ["edit", "تعديل صورة"],
@@ -2105,7 +2180,7 @@ async function setupProfile(env) {
   const own = pub.concat([["admin", "لوحة المالك"], ["status", "حالة المزودين"], ["probe", "تجربة حية"], ["keys", "المفاتيح"], ["usage", "الاستهلاك"]].map(([command, description]) => ({ command, description })));
   // No native command menu: the "القائمة" button next to the input opened the keyboard. The inline menu (/menu and the 🏠 button) replaces it.
   out.owner = (await tg(env, "deleteMyCommands", { scope: { type: "chat", chat_id: Number(env.OWNER_CHAT_ID || OWNER_DEFAULT) } })).ok;
-  out.menu = (await tg(env, "setChatMenuButton", { menu_button: { type: "default" } })).ok;
+  out.menu = (await tg(env, "setChatMenuButton", { menu_button: { type: "web_app", text: "إرث", web_app: { url: APP_URL } } })).ok;
   return out;
 }
 
@@ -2238,6 +2313,8 @@ export default {
       }
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
+    if (url.pathname === "/app") return new Response(APP_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    if (url.pathname === "/app/api" && request.method === "POST") return appApi(env, request, url);
     if (url.pathname === "/setup/profile" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       return Response.json(await setupProfile(env));
     }

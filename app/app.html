@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>إرث</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0a0b0f;--card:#14161d;--card2:#1b1e28;--line:#262a37;--gold:#d9b45a;--gold2:#f3dc9b;--tx:#f2efe6;--mut:#8d909c;--ok:#4fd18b;--bad:#ef6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:Cairo,system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;overscroll-behavior:none}
+body{min-height:100vh;padding-bottom:92px;background:radial-gradient(900px 420px at 80% -10%,rgba(217,180,90,.16),transparent 60%),radial-gradient(700px 400px at -10% 10%,rgba(90,120,217,.10),transparent 60%),var(--bg)}
+.top{padding:22px 20px 6px;display:flex;align-items:center;gap:14px}
+.logo{width:54px;height:54px;border-radius:18px;background:linear-gradient(145deg,#2a2412,#0f0f12);border:1px solid rgba(217,180,90,.5);display:grid;place-items:center;font-size:30px;font-weight:800;color:var(--gold);box-shadow:0 8px 30px rgba(217,180,90,.18)}
+.hi h1{margin:0;font-size:22px;font-weight:800;letter-spacing:.2px}
+.hi p{margin:2px 0 0;color:var(--mut);font-size:13px}
+.page{display:none;padding:10px 16px 0;animation:in .28s ease}
+.page.on{display:block}
+@keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.hero{margin-top:12px;border-radius:24px;padding:18px;background:linear-gradient(135deg,rgba(217,180,90,.22),rgba(217,180,90,.05) 55%,rgba(20,22,29,.9));border:1px solid rgba(217,180,90,.35);position:relative;overflow:hidden}
+.hero small{color:var(--gold2);opacity:.85;font-size:12px}
+.hero b{display:block;font-size:17px;margin:6px 0 14px;line-height:1.5}
+.btn{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:14px;padding:11px 18px;font:600 14px Cairo,system-ui;color:#201a08;background:linear-gradient(135deg,var(--gold2),var(--gold));box-shadow:0 6px 20px rgba(217,180,90,.25);cursor:pointer}
+.btn.ghost{background:var(--card2);color:var(--tx);box-shadow:none;border:1px solid var(--line)}
+.sec{margin:22px 4px 10px;font-size:14px;color:var(--gold2);font-weight:600;letter-spacing:.3px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;min-height:92px;display:flex;flex-direction:column;justify-content:space-between;transition:.15s transform,.15s border-color;cursor:pointer}
+.tile:active{transform:scale(.96);border-color:var(--gold)}
+.tile i{font-style:normal;font-size:26px}
+.tile b{font-size:15px;font-weight:600}
+.tile span{font-size:11.5px;color:var(--mut);line-height:1.4}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 8px;text-align:center}
+.stat b{display:block;font-size:19px;color:var(--gold2)}
+.stat span{font-size:11px;color:var(--mut)}
+.row{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:13px 14px;margin-bottom:9px;display:flex;align-items:center;gap:10px}
+.row .m{flex:1;min-width:0}
+.row .m b{display:block;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .m span{font-size:12px;color:var(--mut)}
+.ico{width:38px;height:38px;border-radius:12px;background:var(--card2);display:grid;place-items:center;font-size:18px;flex:none}
+.sm{border:0;background:var(--card2);color:var(--tx);border-radius:11px;width:36px;height:36px;font-size:16px;cursor:pointer;border:1px solid var(--line)}
+.sm.bad{color:var(--bad)}
+.empty{text-align:center;color:var(--mut);padding:50px 20px;font-size:14px;line-height:1.8}
+.empty i{display:block;font-style:normal;font-size:40px;margin-bottom:6px;opacity:.8}
+.tot{border-radius:22px;padding:18px;background:var(--card);border:1px solid var(--line);margin-bottom:12px}
+.tot b{font-size:30px;color:var(--gold2);display:block}
+.tot span{color:var(--mut);font-size:12.5px}
+.bar{height:8px;border-radius:6px;background:var(--card2);margin-top:6px;overflow:hidden}
+.bar div{height:100%;background:linear-gradient(90deg,var(--gold),var(--gold2));border-radius:6px}
+.tabs{position:fixed;bottom:0;left:0;right:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:rgba(10,11,15,.88);backdrop-filter:blur(16px);border-top:1px solid var(--line);display:flex;gap:6px;z-index:9}
+.tab{flex:1;text-align:center;padding:8px 0;border-radius:14px;color:var(--mut);font-size:11.5px;cursor:pointer;transition:.2s}
+.tab i{display:block;font-style:normal;font-size:20px;margin-bottom:1px}
+.tab.on{color:var(--gold2);background:rgba(217,180,90,.12)}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;background:var(--card2);color:var(--mut)}
+.pill.ok{color:var(--ok)}.pill.bad{color:var(--bad)}
+.skel{height:64px;border-radius:18px;margin-bottom:9px;background:linear-gradient(90deg,var(--card),var(--card2),var(--card));background-size:200% 100%;animation:sk 1.2s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+</style></head><body>
+<div class="top"><div class="logo">إ</div><div class="hi"><h1 id="hi">إرث</h1><p>مساعدك الشخصي</p></div></div>
+
+<div class="page on" id="p-home">
+ <div class="hero" id="hero"><small>كمّل من وقفت</small><b id="heroT">ابدأ محادثة جديدة</b><button class="btn" onclick="go('')">💬 افتح الشات</button></div>
+ <div class="stats" id="stats"></div>
+ <div class="sec">اعمل حاجة دلوقتي</div>
+ <div class="grid" id="tools"></div>
+</div>
+<div class="page" id="p-hist"><div class="sec">محادثاتك</div><div id="histL"></div></div>
+<div class="page" id="p-work">
+ <div class="sec">المصاريف</div><div id="expL"></div>
+ <div class="sec">الصفقات</div><div id="dealL"></div>
+ <div class="sec">العملاء</div><div id="cliL"></div>
+ <div class="sec">التذكيرات</div><div id="remL"></div>
+</div>
+
+<div class="tabs">
+ <div class="tab on" data-p="home"><i>🏠</i>الرئيسية</div>
+ <div class="tab" data-p="hist"><i>🕘</i>السجل</div>
+ <div class="tab" data-p="work"><i>🗂</i>شغلي</div>
+</div>
+<script>
+var TG=window.Telegram&&Telegram.WebApp;if(TG){TG.ready();TG.expand();try{TG.setHeaderColor('#0a0b0f');TG.setBackgroundColor('#0a0b0f')}catch(e){}}
+var Q=location.search||'';
+function hap(t){try{TG.HapticFeedback.impactOccurred(t||'light')}catch(e){}}
+function api(a,x){var h={'Content-Type':'application/json'};if(TG&&TG.initData)h['X-Init']=TG.initData;
+ return fetch('/app/api'+Q,{method:'POST',headers:h,body:JSON.stringify(Object.assign({a:a},x||{}))}).then(function(r){return r.json()})}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function nf(n){return Number(n).toLocaleString('ar-EG')}
+var TOOLS=[['/imagine','🎨','صورة من وصف','ارسم أي فكرة'],['/search','🔍','بحث في النت','إجابة بمصادر حقيقية'],['/pdf','📄','ملف PDF','تقرير جاهز'],['/excel','📊','إكسل','جدول وحسابات'],['/word','📝','وورد','مستند منسق'],['/site','🌐','موقع','صفحة كاملة'],['/video','🎬','فيديو','من صورك'],['/code','💻','كود','اكتب وشغّل'],['/edit','✏️','تعديل صورة','بالوصف'],['/history','🕘','السجل','كل محادثاتك']];
+function go(cmd){hap('medium');api('go',{cmd:cmd}).then(function(){if(TG)TG.close()})}
+document.getElementById('tools').innerHTML=TOOLS.map(function(t){return '<div class="tile" onclick="go(\''+t[0]+'\')"><i>'+t[1]+'</i><div><b>'+t[2]+'</b><br><span>'+t[3]+'</span></div></div>'}).join('');
+function show(p){document.querySelectorAll('.page').forEach(function(e){e.classList.toggle('on',e.id==='p-'+p)});document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.dataset.p===p)});hap('light');window.scrollTo(0,0);if(p==='hist')loadHist();if(p==='work')loadWork();}
+document.querySelectorAll('.tab').forEach(function(e){e.onclick=function(){show(e.dataset.p)}});
+function loadHome(){api('home').then(function(d){if(d.error)return;if(d.name)document.getElementById('hi').textContent='أهلاً '+d.name;
+ if(d.cur)document.getElementById('heroT').textContent=d.cur;
+ document.getElementById('stats').innerHTML=[['محادثات',d.hist],['تذكيرات',d.rem],['عملاء',d.cli]].map(function(s){return '<div class="stat"><b>'+nf(s[1])+'</b><span>'+s[0]+'</span></div>'}).join('')})}
+function loadHist(){var L=document.getElementById('histL');L.innerHTML='<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
+ api('history').then(function(d){var a=d.items||[];if(!a.length){L.innerHTML='<div class="empty"><i>🕘</i>لسه مفيش محادثات.<br>كل محادثة هتتحفظ هنا تلقائياً.</div>';return}
+ L.innerHTML=a.map(function(e){return '<div class="row"><div class="ico">'+(e.cur?'✅':'💬')+'</div><div class="m" onclick="openC(\''+e.id+'\')"><b>'+esc(e.title||'محادثة')+'</b><span>'+esc(e.when)+' · '+nf(e.n)+' رسالة</span></div><button class="sm" onclick="exp1(\''+e.id+'\')">📄</button><button class="sm bad" onclick="del1(\''+e.id+'\')">🗑</button></div>'}).join('')})}
+function openC(id){hap('medium');api('open',{id:id}).then(function(){if(TG)TG.close()})}
+function exp1(id){hap();api('export',{id:id}).then(function(){if(TG)TG.close()})}
+function del1(id){var f=function(){api('del',{id:id}).then(loadHist)};if(TG&&TG.showConfirm)TG.showConfirm('أحذف المحادثة نهائياً؟ مش هتقدر ترجعها.',function(ok){if(ok)f()});else if(confirm('أحذف نهائياً؟'))f()}
+function loadWork(){
+ api('exp').then(function(d){var E=document.getElementById('expL');if(!d.n){E.innerHTML='<div class="empty"><i>💸</i>اكتب في الشات «صرفت 150 على غدا»<br>وهتظهر هنا.</div>';return}
+  var mx=d.cats.length?d.cats[0][1]:1;E.innerHTML='<div class="tot"><b>'+nf(d.total)+' جنيه</b><span>مصاريف الشهر · '+nf(d.n)+' عملية</span></div>'+d.cats.map(function(c){return '<div class="row"><div class="m"><b>'+esc(c[0])+' · '+nf(c[1])+'</b><div class="bar"><div style="width:'+Math.round(c[1]/mx*100)+'%"></div></div></div></div>'}).join('')});
+ api('deals').then(function(d){var D=document.getElementById('dealL');if(!d.items.length){D.innerHTML='<div class="empty"><i>🤝</i>اكتب «صفقة: شقة التجمع بـ 3 مليون عمولة 2.5%»</div>';return}
+  D.innerHTML='<div class="tot"><b>'+nf(d.exp)+' جنيه</b><span>عمولة متوقعة · محققة '+nf(d.won)+'</span></div>'+d.items.map(function(x){return '<div class="row"><div class="ico">'+(x.st==='won'?'✅':x.st==='lost'?'❌':'⏳')+'</div><div class="m"><b>'+esc(x.what||x.who)+'</b><span>'+esc(x.who)+' · '+nf(x.v)+' · عمولة '+nf(x.comm)+'</span></div>'+(x.st==='open'?'<button class="sm" onclick="ds(\''+x.id+'\',\'won\')">✅</button><button class="sm bad" onclick="ds(\''+x.id+'\',\'lost\')">❌</button>':'')+'</div>'}).join('')});
+ api('clients').then(function(d){var C=document.getElementById('cliL');if(!d.items.length){C.innerHTML='<div class="empty"><i>👤</i>اكتب «عميل جديد: أحمد 0100... عايز شقة في التجمع»</div>';return}
+  C.innerHTML=d.items.map(function(x){return '<div class="row"><div class="ico">👤</div><div class="m"><b>'+esc(x.n)+'</b><span>'+esc([x.ph,x.need].filter(Boolean).join(' · '))+'</span></div></div>'}).join('')});
+ api('rem').then(function(d){var R=document.getElementById('remL');if(!d.items.length){R.innerHTML='<div class="empty"><i>⏰</i>قولي «فكرني بكرة الساعة 5 أكلم أحمد»</div>';return}
+  R.innerHTML=d.items.map(function(x){return '<div class="row"><div class="ico">⏰</div><div class="m"><b>'+esc(x.text)+'</b><span>'+esc(x.when)+'</span></div></div>'}).join('')})}
+function ds(id,s){hap('medium');api('deal',{id:id,s:s}).then(loadWork)}
+loadHome();
+</script></body></html>
