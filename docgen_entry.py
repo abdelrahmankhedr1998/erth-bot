@@ -13,6 +13,13 @@ import bot
 import montage
 
 
+def _fetch_url(u: str) -> bytes:
+    import requests
+    r = requests.get(u, timeout=90)
+    r.raise_for_status()
+    return r.content
+
+
 def build_and_send_montage(chat_id: int, files: list) -> None:
     files = [f for f in files if f and f.get("file_id")][:10]
     if len(files) < 2:
@@ -21,7 +28,7 @@ def build_and_send_montage(chat_id: int, files: list) -> None:
     tmp = tempfile.mkdtemp()
     paths = []
     for i, f in enumerate(files):
-        data = bot.api.download_file(f["file_id"])
+        data = _fetch_url(f["url"]) if f.get("url") else bot.api.download_file(f["file_id"])
         path = os.path.join(tmp, f"in{i}.jpg")
         with open(path, "wb") as fh:
             fh.write(data)
@@ -199,7 +206,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
     os.makedirs(out_dir)
     try:
         with open(path, "wb") as fh:
-            fh.write(bot.api.download_file(payload["file_id"]))
+            fh.write(_fetch_url(payload["url"]) if payload.get("url") else bot.api.download_file(payload["file_id"]))
     except Exception as exc:
         print("download failed: %s" % exc, flush=True)
         if not dry:
