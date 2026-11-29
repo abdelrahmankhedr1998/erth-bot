@@ -39,7 +39,7 @@ def run(lang: str, code: str):
     os.chmod(os.path.join(d, src), 0o644)
     env = [
         "PATH=" + os.path.dirname(sys.executable) + ":" + TOOLPATH, "HOME=" + d, "TMPDIR=" + d, "LANG=C.UTF-8", "LC_ALL=C.UTF-8",
-        "MPLBACKEND=Agg", "MPLCONFIGDIR=" + d, "GOCACHE=" + d + "/.gocache", "GOPATH=" + d + "/gopath", "GOFLAGS=-buildvcs=false",
+        "MPLBACKEND=Agg", "MPLCONFIGDIR=" + d + "/.mpl", "GOCACHE=" + d + "/.gocache", "GOPATH=" + d + "/gopath", "GOFLAGS=-buildvcs=false",
         "GO111MODULE=off", "PYTHONIOENCODING=utf-8", "PYTHONDONTWRITEBYTECODE=1",
     ]
     full = ["sudo", "-n", "unshare", "-n", "setpriv", "--reuid=65534", "--regid=65534", "--clear-groups",
