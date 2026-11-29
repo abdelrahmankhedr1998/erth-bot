@@ -32,8 +32,8 @@ POLLINATIONS_IMAGE = "https://image.pollinations.ai/prompt"
 
 CHAT_MODELS = [  # tried in order, all :free so nothing is ever billed
     "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "google/gemma-4-31b-it:free",
 ]
+CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 VISION_MODELS = [
     "nvidia/nemotron-3.5-super-vl:free",
     "google/gemma-4-26b-a4b-it:free",
@@ -182,6 +182,33 @@ def _openrouter_chat(messages: list[dict], models: list[str]) -> str:
     raise AIError(last_error)
 
 
+def _cloudflare_key() -> tuple[str, str]:
+    import os
+    return (os.environ.get("CF_API_TOKEN") or "").strip(), (os.environ.get("CF_ACCOUNT_ID") or "").strip()
+
+
+def _cloudflare_chat(messages: list[dict]) -> str:
+    """Cloudflare Workers AI: free 10k neurons/day on our own account (no card)."""
+    token, account = _cloudflare_key()
+    if not token or not account:
+        raise AIError("no Cloudflare credentials configured")
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{CF_MODEL}"
+    body = {"messages": messages, "max_tokens": MAX_REPLY_TOKENS}
+    resp = requests.post(
+        url,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        json=body,
+        timeout=HTTP_TIMEOUT,
+    )
+    if resp.status_code in (402, 429):
+        raise QuotaError(f"cloudflare rate limited ({resp.status_code})")
+    resp.raise_for_status()
+    content = resp.json()["result"]["choices"][0]["message"]["content"]
+    if not content or not content.strip():
+        raise AIError("cloudflare returned empty text")
+    return content.strip()
+
+
 def _pollinations_chat(messages: list[dict]) -> str:
     """Anonymous, keyless fallback. One reply per 45s per IP, 100/day."""
     system = next((m["content"] for m in messages if m["role"] == "system"), "")
@@ -206,10 +233,29 @@ def chat(chat_id: int, user_text: str) -> str:
     prefs = prefs_for(chat_id)
     system = SYSTEM_PROMPTS.get(prefs.mode, SYSTEM_PROMPTS[DEFAULT_MODE])
     messages = [{"role": "system", "content": system}] + prefs.history + [{"role": "user", "content": user_text}]
+    providers = []
     if _openrouter_key():
-        reply = _openrouter_chat(messages, CHAT_MODELS)
-    else:
-        reply = _pollinations_chat(messages)
+        providers.append(("openrouter", lambda: _openrouter_chat(messages, CHAT_MODELS)))
+    if any(_cloudflare_key()):
+        providers.append(("cloudflare", lambda: _cloudflare_chat(messages)))
+    providers.append(("pollinations", lambda: _pollinations_chat(messages)))
+    reply = None
+    quota_seen = False
+    for name, call in providers:
+        try:
+            reply = call()
+            if name != "openrouter":
+                log.info("chat route=%s chat_id=%s", name, chat_id)
+            break
+        except QuotaError:
+            quota_seen = True
+            log.warning("chat provider %s quota exhausted", name)
+        except Exception as exc:
+            log.warning("chat provider %s failed: %s", name, exc)
+    if reply is None:
+        if quota_seen:
+            raise QuotaError("all providers quota exhausted")
+        raise AIError("all providers failed")
     prefs.history.append({"role": "user", "content": user_text})
     prefs.history.append({"role": "assistant", "content": reply})
     prefs.history = prefs.history[-MAX_HISTORY:]

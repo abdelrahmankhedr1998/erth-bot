@@ -607,21 +607,34 @@ def handle_message(msg: dict) -> None:
         section = ai.get_section(chat_id)
         doc = extract_doc_request(text)
         if doc is not None:
-            handle_document(chat_id, doc[0], doc[1], from_menu=section in ("pdf", "xlsx", "docx"))
+            was_menu = section in ("pdf", "xlsx", "docx")
+            if was_menu:
+                ai.set_section(chat_id, None)
+            log.info("route=document/%s chat_id=%s", doc[0], chat_id)
+            handle_document(chat_id, doc[0], doc[1], from_menu=was_menu)
             return
         if section in ("pdf", "xlsx", "docx"):
+            ai.set_section(chat_id, None)
+            log.info("route=document/%s chat_id=%s", section, chat_id)
             handle_document(chat_id, section, text, from_menu=True)
             return
         prompt = extract_image_prompt(text)
         if prompt is not None:
-            handle_imagine(chat_id, prompt, from_menu=section == "image")
+            was_menu = section == "image"
+            if was_menu:
+                ai.set_section(chat_id, None)
+            log.info("route=imagine chat_id=%s", chat_id)
+            handle_imagine(chat_id, prompt, from_menu=was_menu)
             return
         if section == "image":
+            ai.set_section(chat_id, None)
+            log.info("route=imagine chat_id=%s", chat_id)
             handle_imagine(chat_id, text, from_menu=True)
             return
         if section == "stickers":
             api.send_message(chat_id, "ابعت الصور أو الفيديوهات 🩹 ولما تخلص ابعت /done")
             return
+        log.info("route=chat chat_id=%s", chat_id)
         handle_chat(chat_id, text)
         return
 
@@ -651,8 +664,10 @@ def dispatch(update: dict) -> None:
 
 
 def sync_users_to_state() -> None:
+    # Privacy: the state branch is world-readable with the repo, so persist only
+    # mode and section - never chat history or message content.
     for chat_id, prefs in ai.PREFS.items():
-        state.set_user(chat_id, prefs.to_json())
+        state.set_user(chat_id, {"mode": prefs.mode, "section": prefs.section})
 
 
 def restore_users_from_state() -> None:
@@ -708,7 +723,7 @@ def poll_forever() -> None:
         raise SystemExit(NO_TOKEN)
     state.load()
     restore_users_from_state()
-    state.periodic_saver()
+    state.periodic_saver(120)
 
     def on_term(signum, frame):  # GitHub ends the job with SIGTERM at the time limit
         log.info("SIGTERM received, saving state and exiting")
