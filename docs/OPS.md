@@ -11,3 +11,14 @@
 - Limits: Gemini TTS free tier is 10 requests per day (resets around 10:00 Cairo). Do not put a style instruction in front of the TTS text: it gets read aloud.
 - Photo edit: Cloudflare flux-2-klein-9b with 4b fallback. /imagine: Pollinations first, then Cloudflare flux-1-schnell.
 - Fake test chat ids look like 99000xxxx.
+
+## Mini App (إرث app) , handoff notes
+
+- Client: `app/app.html`, embedded into `worker.js` by `python3 app/build.py` (run it after every edit, then `node --check worker.js`, then deploy). Never grep worker.js without `| cut -c1-200` (the APP_HTML line is huge).
+- Auth: Telegram initData (`X-Init` header or `?x=`) verified in `appAuth`. Admin/QA: header `x-admin: <WEBHOOK_SECRET>` plus `?chat_id=`. Fake chat ids `99xxxxxxx` never dispatch GitHub jobs and are used for all iteration.
+- Rule: when he works in the app nothing is sent to the Telegram chat. Files/images/results are stored as KV blobs (`blob:<chat>:<bid>`, 90 days, max 24 MB), served by `/app/file`, shown as cards. Telegram is a fallback only.
+- Parallel conversations: per-conversation state is scoped by `env.__cid` (fields in `CONV_F`), stored in the Durable Object (`/sc/get`, `/sc/put`). Jobs: DO `/job/put|list|done`; the runner posts results to `/job/done` and uploads to `/job/file`. A running job flips to failed after 14 min.
+- Voice call: `POST /app/voice` (raw audio, wav from the page) runs Groq whisper then a fast Groq chat model; the reply is spoken sentence by sentence through `POST /app/tts`, which calls Microsoft Edge neural voices from the Worker (`edgeTts`, token port of edge-tts DRM v2 in `edgeGec`). Voices: ar-EG-SalmaNeural (بنت), ar-EG-ShakirNeural (ولد, retried, falls back to ar-SA-HamedNeural). This is an unofficial endpoint: if it breaks, `/app/tts` falls back to Gemini TTS (10 req/day), then the device voice, then text. Voice choice is stored per user (`st.voice`, action `voice`).
+- QA endpoints (admin only, fake chats): `/dry/msg`, `/qa/real` (real chat proof, delete after), `/qa/who`, `/qa/jobdone`, `/qa/edge` (TTS test).
+- Privacy: the repo and GitHub Actions logs are public. Never log user content or put per-user tokens in the repo.
+- Untested on a real phone: mic permission and audio playback inside Telegram's Android webview.
