@@ -280,7 +280,77 @@ def dry_run_montage() -> None:
     print("DRY_RUN_VIDEO\n" + info.stdout.strip(), flush=True)
 
 
+def _job_setup(chat_id):
+    """If this run was started from an app conversation, label deliveries and report back when done."""
+    raw = os.environ.get("JOB_META") or ""
+    if not raw.strip():
+        return None
+    try:
+        meta = json.loads(raw)
+    except Exception:
+        return None
+    meta["items"] = []
+    meta["first_text"] = True
+    api = bot.api
+    _call = api.call
+
+    def call(method, files=None, **params):
+        label = meta.get("label") or ""
+        if label and (method != "sendMessage" or params.get("parse_mode") == "HTML"):
+            label = html.escape(label)
+        try:
+            if method == "sendMessage" and isinstance(params.get("text"), str):
+                if not params["text"].startswith("جاري تجهيز") and not params["text"].startswith("بحلل الملف"):
+                    meta["items"].append({"k": "text", "x": params["text"][:600]})
+                    if label and meta["first_text"]:
+                        params["text"] = "📂 «%s»\n%s" % (label, params["text"])
+                    meta["first_text"] = False
+            elif method in ("sendDocument", "sendVideo", "sendPhoto", "sendVoice", "sendAudio"):
+                nm = ""
+                if files:
+                    for v in files.values():
+                        if isinstance(v, tuple):
+                            nm = str(v[0])
+                meta["items"].append({"k": "file", "n": nm or method[4:].lower()})
+                if label:
+                    params["caption"] = ("📂 «%s»\n%s" % (label, params.get("caption") or "")).strip()
+        except Exception:
+            pass
+        return _call(method, files=files, **params)
+
+    api.call = call
+    return meta
+
+
+def _job_finish(meta, chat_id, ok):
+    if not meta:
+        return
+    import requests
+    try:
+        requests.post(meta["api"], json={"jid": meta["jid"], "exp": meta["exp"], "tok": meta["tok"], "chat_id": chat_id,
+                                         "ok": ok, "items": meta["items"][:8]},
+                      headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    except Exception as exc:
+        print("job report failed: %s" % exc, flush=True)
+
+
 def main() -> None:
+    _argv_chat = None
+    try:
+        i = sys.argv.index("--chat-id")
+        _argv_chat = int(sys.argv[i + 1])
+    except Exception:
+        pass
+    meta = _job_setup(_argv_chat)
+    ok = False
+    try:
+        _main()
+        ok = True
+    finally:
+        _job_finish(meta, _argv_chat, ok and bool(meta and meta["items"]))
+
+
+def _main() -> None:
     _orig = bot.api.send_message
 
     def quiet(chat_id, text, *a, **k):  # the worker already sent the instant ack

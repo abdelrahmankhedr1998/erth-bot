@@ -11,6 +11,10 @@ on:
       payload:
         description: request text, or JSON {files:[{file_id,kind,suffix}]} for stickers
         required: true
+      job:
+        description: "internal job tracking JSON (optional)"
+        required: false
+        default: ""
       dry_run:
         description: "1 = build a montage from synthetic images, upload it as an artifact, send nothing"
         required: false
@@ -51,6 +55,7 @@ jobs:
           KIND: ${{ inputs.kind }}
           PAYLOAD: ${{ inputs.payload }}
           DRY_RUN: ${{ inputs.dry_run }}
+          JOB_META: ${{ inputs.job }}
         run: python docgen_entry.py --chat-id "$CHAT_ID" --kind "$KIND" --payload "$PAYLOAD"
       - name: Upload montage artifact
         if: ${{ inputs.dry_run == '1' }}
