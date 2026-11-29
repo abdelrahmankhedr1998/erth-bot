@@ -208,7 +208,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
         {"role": "user", "content": "File name: %s\nFile preview:\n%s\n\nUser request (Arabic): %s" % (name, profile, request)},
     ]
     code, out, err, rc = "", "", "", 1
-    for attempt in range(3):
+    for attempt in range(5 if payload.get("dash") else 3):
         try:
             code = _strip_fences(_llm(payload, msgs, ai))
         except Exception as exc:
