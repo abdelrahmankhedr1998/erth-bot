@@ -395,13 +395,29 @@ def write_document_spec(chat_id: int, request_text: str, kind: str) -> str:
         "xlsx": xlsxgen.SPEC_INSTRUCTIONS_XLSX,
         "docx": docxgen.SPEC_INSTRUCTIONS_DOCX,
     }[kind]
-    prefs = prefs_for(chat_id)
-    system = SYSTEM_PROMPTS.get(prefs.mode, SYSTEM_PROMPTS[DEFAULT_MODE])
+    system = (
+        "أنت مولد مواصفات ملفات. هتاخد الطلب وتطلع JSON صالح بس — من غير أي كلام قبله أو بعده، "
+        "ومن غير علامات كود. اتأكد إن كل الأقواس والفواصل والاقتباسات مظبوطة قبل ما تبعت.\n\n"
+        + instructions
+    )
     messages = [
-        {"role": "system", "content": system + "\n\n" + instructions},
+        {"role": "system", "content": system},
         {"role": "user", "content": request_text},
     ]
-    return _openrouter_chat(messages, CHAT_MODELS)
+    for _ in range(2):
+        raw = _complete(messages, chat_id)
+        text = raw.strip()
+        start, end = text.find("{"), text.rfind("}")
+        if start >= 0 and end > start:
+            candidate = text[start:end + 1]
+            try:
+                json.loads(candidate)
+                return candidate
+            except Exception:
+                pass
+        messages.append({"role": "assistant", "content": raw[:2000]})
+        messages.append({"role": "user", "content": "الـ JSON ده مش صالح. ابعته تاني JSON صالح بس، من غير أي كلام."})
+    raise AIError("document spec is not valid JSON")
 
 
 # --------------------------------------------------------------------------- image generation
