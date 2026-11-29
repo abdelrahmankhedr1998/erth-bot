@@ -803,6 +803,21 @@ async function handleMessage(env, msg) {
       case "/links": await sendMsg(env, chatId, SOON_TEXT); return;
       case "/audio": await sendMsg(env, chatId, "ابعتلي فويس نوت عادي وهفهمك وأرد عليك بصوتي 🎤"); return;
       case "/videos": await sendMsg(env, chatId, SOON_TEXT); return;
+      case "/share": {
+        await sendMsg(env, chatId, "إيرث — مساعد شخصي بالعربي على تليجرام:\n" +
+          "بيكلمك بالعامية، يفهم الصور والفويس، يجهز PDF وExcel وWord، يعمل مواقع، " +
+          "يعمل فيديو من صورك، ويكتب كود ويشغله. مجاني.\nhttps://t.me/erth_egy_bot");
+        return;
+      }
+      case "/limits": {
+        await sendMsg(env, chatId, "كله على طبقات مجانية:\n" +
+          "• السيرفر: 100 ألف طلب في اليوم\n" +
+          "• الذاكرة: 100 ألف قراءة و1000 كتابة في اليوم\n" +
+          "• الموديل: حدود مجانية يومية لكل مشروع\n" +
+          "• الملفات والفيديو والكود: مجاني على GitHub Actions\n" +
+          "لو حد منهم اتعدى، بحوّل لموديل تاني أو أقولك جرب بعد شوية.");
+        return;
+      }
       case "/code": case "/run": case "/كود": await handleCode(env, chatId, st, argument, false); return;
       case "/mode": {
         const m = MODES[argument];
