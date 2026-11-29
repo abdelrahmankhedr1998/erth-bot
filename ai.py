@@ -215,6 +215,23 @@ def _shrink(image_bytes: bytes, max_side: int = 448) -> bytes:
         return image_bytes
 
 
+# --------------------------------------------------------------------------- document specs
+
+
+def write_document_spec(chat_id: int, request_text: str, kind: str) -> str:
+    """Ask the chat model for the JSON document spec (kind: 'pdf' or 'xlsx')."""
+    import pdfgen
+    import xlsxgen
+    instructions = pdfgen.SPEC_INSTRUCTIONS_AR if kind == "pdf" else xlsxgen.SPEC_INSTRUCTIONS_XLSX
+    prefs = prefs_for(chat_id)
+    system = SYSTEM_PROMPTS.get(prefs.mode, SYSTEM_PROMPTS[DEFAULT_MODE])
+    messages = [
+        {"role": "system", "content": system + "\n\n" + instructions},
+        {"role": "user", "content": request_text},
+    ]
+    return _openrouter_chat(messages, CHAT_MODELS)
+
+
 # --------------------------------------------------------------------------- image generation
 
 

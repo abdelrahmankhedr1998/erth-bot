@@ -32,7 +32,9 @@ import time
 from flask import Flask, jsonify, request
 
 import ai
+import pdfgen
 import state
+import xlsxgen
 from stickers import (
     MAX_STICKERS,
     MIN_STICKERS,
@@ -83,6 +85,8 @@ WELCOME = (
     "🗣 <b>كلام:</b> اكتبلي أي حاجة بالمصري وهرد عليك، اسألني في أي موضوع.\n"
     "🎨 <b>صور من وصف:</b> ابعت /imagine وبعدها وصف الصورة، أو اكتب «ارسم قطة في وسط البلد» وأنا أعملهالك.\n"
     "🖼 <b>فهم الصور:</b> ابعتلي صورة ومعاها سؤال في نفس الرسالة وأنا أجاوبك عنها.\n"
+    "📄 <b>ملفات PDF:</b> اكتب /pdf وبعدها المطلوب، أو قول «اعملي ملف PDF فيه ...».\n"
+    "📊 <b>ملفات Excel:</b> اكتب /excel وبعدها المطلوب، وهعملك ملف بمعادلات شغالة.\n"
     "🩹 <b>ستيكرات واتساب:</b> ابعت صور من غير كلام، ولما تخلص ابعت /done وهبعتلك باكدج جاهز.\n\n"
     "/mode مصري أو فصحى — اختيار طريقة الكلام\n"
     "/new — بداية محادثة جديدة من الصفر\n"
@@ -97,6 +101,11 @@ DENIED_TEXT = "البوت ده خاص، مش متاح للاستخدام الع�
 
 QUOTA_TEXT = "الحصة المجانية خلصت مؤقتًا 😅 جرب تاني بعد شوية (بترجع كل يوم)."
 
+MACRO_TEXT = (
+    "تنبيه سريع: الماكرو (VBA) مش بيتكتب في الملفات اللي بعملها — لو محتاج ماكرو، الحل الصح "
+    "هو ملف قالب .xlsm فيه الماكرو جاهز وأنا أملاه. هعملك الملف من غير ماكرو دلوقتي."
+)
+
 ERROR_TEXT = "حصل خطأ غير متوقع، جرب تاني."
 
 # Image-generation triggers: an explicit command, or a message that starts with one
@@ -106,6 +115,30 @@ IMAGE_TRIGGERS = [
     "هات صورة", "عايز صورة", "عاوز صورة", "صمم صورة", "صمم", "تخيل ",
     "تخيل", "صورة ل", "draw ", "generate an image", "make an image",
 ]
+
+# Document triggers: (kind, phrases). The rest of the message is the request.
+DOC_TRIGGERS = {
+    "pdf": [
+        "اعملي ملف pdf", "اعمل ملف pdf", "عايز ملف pdf", "عاوز ملف pdf",
+        "اعملي pdf", "اعمل pdf", "عايز pdf", "عاوز pdf", "اكتبلي pdf",
+        "ملف pdf", "make a pdf", "create a pdf",
+    ],
+    "xlsx": [
+        "اعملي ملف اكسل", "اعمل ملف اكسل", "عايز ملف اكسل", "عاوز ملف اكسل",
+        "اعملي اكسل", "اعمل اكسل", "عايز اكسل", "عاوز اكسل",
+        "اعملي ملف excel", "ملف اكسل", "ملف excel", "make an excel", "create an excel",
+    ],
+}
+MACRO_RE = re.compile(r"ماكرو|vba|macro", re.I)
+
+
+def extract_doc_request(text: str) -> tuple[str, str] | None:
+    low = " ".join(text.strip().lower().split())
+    for kind, phrases in DOC_TRIGGERS.items():
+        for phrase in phrases:
+            if low.startswith(phrase):
+                return kind, text.strip()[len(phrase):].strip(" :،.-")
+    return None
 
 
 def extract_image_prompt(text: str) -> str | None:
@@ -338,6 +371,45 @@ def handle_imagine(chat_id: int, prompt: str) -> None:
         api.send_message(chat_id, f"الصورة اتعملت بس معرفتش أبعتها: {exc}")
 
 
+def handle_document(chat_id: int, kind: str, request_text: str) -> None:
+    if not request_text:
+        example = "/pdf تقرير عن أسعار الحديد الشهر ده" if kind == "pdf" else "/excel جدول مصاريف شهرية بمعادلات تجميع"
+        api.send_message(chat_id, f"اكتب المطلوب بعد الأمر، مثال:\n{example}")
+        return
+    if MACRO_RE.search(request_text):
+        api.send_message(chat_id, MACRO_TEXT)
+    typing(chat_id, "upload_document")
+    api.send_message(chat_id, "جاري تجهيز الملف… ⏳")
+    try:
+        raw = ai.write_document_spec(chat_id, request_text, kind)
+    except ai.QuotaError:
+        api.send_message(chat_id, QUOTA_TEXT)
+        return
+    except Exception:
+        log.exception("document spec failed")
+        api.send_message(chat_id, ERROR_TEXT)
+        return
+    try:
+        if kind == "pdf":
+            spec = pdfgen.parse_spec(raw)
+            blob = pdfgen.render_pdf(spec)
+            filename = pdfgen.safe_filename(spec.get("title"), ".pdf", "document.pdf")
+            caption = "📄 الملف جاهز"
+        else:
+            spec = xlsxgen.parse_spec(raw)
+            blob = xlsxgen.build_workbook(spec)
+            filename = pdfgen.safe_filename(spec.get("filename_hint"), ".xlsx", "workbook.xlsx")
+            caption = "📊 ملف الإكسل جاهز — المعادلات بتحسب لما تفتحه في Excel"
+    except Exception:
+        log.exception("document build failed")
+        api.send_message(chat_id, "معرفتش أجهز الملف من المحتوى، جرب تصيغ الطلب بطريقة تانية.")
+        return
+    try:
+        api.send_document(chat_id, filename, blob, caption=caption)
+    except TelegramError as exc:
+        api.send_message(chat_id, f"الملف اتعمل بس معرفتش أبعته: {exc}")
+
+
 # --------------------------------------------------------------------------- routing
 
 
@@ -365,6 +437,10 @@ def handle_message(msg: dict) -> None:
                 api.send_message(chat_id, "حسناً، سأتحدث معك باللغة العربية الفصحى.")
             else:
                 api.send_message(chat_id, "اكتب /mode مصري أو /mode فصحى")
+        elif command == "/pdf":
+            handle_document(chat_id, "pdf", argument)
+        elif command in ("/excel", "/xlsx"):
+            handle_document(chat_id, "xlsx", argument)
         elif command in ("/new", "/newchat", "/reset"):
             ai.reset_history(chat_id)
             api.send_message(chat_id, "بدأنا محادثة جديدة من الصفر. اتفضل 👌")
@@ -423,6 +499,10 @@ def handle_message(msg: dict) -> None:
         return
 
     if text:
+        doc = extract_doc_request(text)
+        if doc is not None:
+            handle_document(chat_id, doc[0], doc[1])
+            return
         prompt = extract_image_prompt(text)
         if prompt is not None:
             handle_imagine(chat_id, prompt)
