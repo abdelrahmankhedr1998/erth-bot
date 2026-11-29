@@ -218,7 +218,12 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
         with open(script, "w", encoding="utf-8") as fh:
             pre = ("INPUT = %r\nOUT = %r\nimport matplotlib\nmatplotlib.use('Agg')\n"
                    "import matplotlib.font_manager as _fm\nmatplotlib.rcParams['font.family'] = 'DejaVu Sans'\n"
-                   "def ar(t):\n    try:\n        import arabic_reshaper\n        from bidi.algorithm import get_display\n        return get_display(arabic_reshaper.reshape(str(t)))\n    except Exception:\n        return str(t)\n"
+                   "import re as _re\nimport matplotlib.text as _mt\n"
+                   "def _shape(t):\n    try:\n        if isinstance(t, str) and _re.search('[\\u0600-\\u06FF]', t):\n            import arabic_reshaper\n            from bidi.algorithm import get_display\n            return get_display(arabic_reshaper.reshape(t))\n    except Exception:\n        pass\n    return t\n"
+                   "_orig = _mt.Text.set_text\n"
+                   "def _st(self, s):\n    _orig(self, _shape(s) if isinstance(s, str) else s)\n"
+                   "_mt.Text.set_text = _st\n"
+                   "def ar(t):\n    return str(t)\n"
                    % (path, out_dir))
             fh.write(pre + code + "\n")
         try:

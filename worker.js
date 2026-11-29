@@ -2262,6 +2262,18 @@ export default {
       const bytes = await tgFileBytes(env, fid);
       return new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } });
     }
+    if (url.pathname === "/qa/who" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      const cid = url.searchParams.get("chat_id"); const out = [];
+      for (let mid = Number(url.searchParams.get("from")); mid <= Number(url.searchParams.get("to")); mid++) {
+        const f = await fetch(`${TG}${env.BOT_TOKEN}/forwardMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, from_chat_id: cid, message_id: mid, disable_notification: true }) }).then((r) => r.json());
+        if (!f.result) { out.push([mid, "gone"]); continue; }
+        const o = f.result.forward_origin || {};
+        const bot = !!(o.sender_user && o.sender_user.is_bot);
+        await fetch(`${TG}${env.BOT_TOKEN}/deleteMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, message_id: f.result.message_id }) });
+        out.push([mid, bot ? "bot" : "user?", (f.result.text || f.result.caption || (f.result.document && f.result.document.file_name) || (f.result.photo && "photo") || "").slice(0, 30)]);
+      }
+      return Response.json(out);
+    }
     if (url.pathname === "/do/cv" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) return Response.json(await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/cv/index").then((r) => r.json()));
     if (url.pathname === "/do/brief" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await chatStub(env, url.searchParams.get("chat_id")).fetch("https://do/brief/get").then((r) => r.json());
