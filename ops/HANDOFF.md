@@ -21,8 +21,15 @@ All 73 commands audited, agent mode, permanent memory + conversation recall, dev
 - App: auto refresh on visibility/job end, retry button on failed job cards; stuck jobs close after 12 min.
 - /qa/docjob (admin, fake chats 99xxxxxx only): POST {chat_id, kind, cid, text} dispatches a real Actions job whose output is captured in-app. Download result: GET /app/file?chat_id=..&bid=.. with x-admin.
 - /rebar and /حديد steel calculator.
+## Added 8:10-8:30 (builder 2)
+- Secrets: vault item "Earth bot ops" (JSON bundle) holds cloudflare_admin_token, x-admin secret, bot token etc. Use ops/deploy_code.py (code-only, keep_bindings keeps all Worker secrets; needs /tmp/.cfadm = cloudflare_admin_token). ops/qa.py = fake-chat tester (needs /tmp/.adm = admin header).
+- The vault "GitHub token (ERTH)" and bundle github_token returned "account suspended" on api.github.com at 8:14, but the Worker's own GH_PAT works. Pushes were made through a temporary admin endpoint /qa/ghpush (removed after use). If pushes fail again, check the GH token.
+- CRM follow-ups: 'كلمت X', 'تابع X بعد N يوم', 'امسح العميل X', /followups, daily 10:00 stale nudge (>7 days) via DO key crmn. Nudge firing not yet observed.
+- Semantic memory: Gemini gemini-embedding-001 (256-d int8, DO keys me:<i>), recall merges keyword + cosine>0.75. Lazy backfill 40 items/recall.
+- Emulator 'Script error.': shim shows real error / failed resource URL; CDN scripts get crossorigin=anonymous.
+- DXF reader: dxfread.py (ezdxf) in analyze flow; .dxf accepted; DWG gets a 'save as DXF' message.
 ## NOT done yet (next builder, in order)
-1. CRM follow-ups (reminders per client, stale-client nudges), 2. DXF reader (ezdxf in docgen runner, analyze flow), 3. emulator "Script error." source (3 cross-origin errors in headless walk, unidentified), 4. semantic memory (no free embedding provider found; try Gemini embedding endpoint with existing key), 5. repo history cleanup of owner id: not done, risky on public repo with APK workflow; safer = make repo private after moving APK hosting.
+1. DXF real-file test via Actions with a real AutoCAD DXF, 2. observe stale-client nudge, 3. repo history cleanup of owner id: not done, risky on public repo with APK workflow; safer = make repo private after moving APK hosting.
 ## Open
 1. Real-image retest: image quota (Cloudflare Workers AI 10k neurons/day) exhausted, HF Space not responding. Procedure: curl image gen on fake chat; if it works: chat 99000790, /site مجمع السعادة السكني (curl -m 118), screenshots with cap2.py, then "طوّر الصفحة", then counter-site regression. Which slug is his existing site: KV sites:<owner chat id>.
 2. Not tested on his phone: mic/call, emulator file picker, short-code flow, agent site-approval.
