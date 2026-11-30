@@ -564,7 +564,8 @@ async function coolUntil(env, id) {
 }
 
 async function setCool(env, id, e) {
-  const ms = e.status === 429 ? (e.daily ? 3 * 3600e3 : 90e3) : (e.status === 401 || e.status === 403 || e.status === 402 || e.status === 404) ? 30 * 60e3 : 45e3;
+  const tmo = /timeout|aborted/i.test(String((e && (e.name + " " + e.message)) || ""));
+  const ms = tmo ? (id === "x_hm_ds" ? 30 * 60e3 : 5 * 60e3) : (e.status === 429 && /^cf/.test(id)) ? 30 * 60e3 : e.status === 429 ? (e.daily ? 3 * 3600e3 : 90e3) : (e.status === 401 || e.status === 403 || e.status === 402 || e.status === 404) ? 30 * 60e3 : 45e3;
   const t = Date.now() + ms;
   COOL[id] = { t, checked: Date.now() };
   if (ms >= 3600e3) { try { await env.BOT_STATE.put("cool:" + id, String(t), { expirationTtl: Math.ceil(ms / 1000) }); } catch {} }
@@ -624,7 +625,9 @@ async function complete(env, messages, opts = {}) {
     const rank = (p) => { const i = STRONG_ORDER.indexOf(p.id.startsWith("x_") ? "@extra" : p.id); return i < 0 ? 99 : i; };
     pool = pool.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
   }
+  const t0 = Date.now();
   for (const p of pool) {
+    if (lastErr && Date.now() - t0 > (opts.budgetMs || 45000)) break; // time budget: stop walking slow providers
     if (cfg.dis.includes(p.id)) continue;
     if (p.u && !opts.untrusted) continue; // unvetted gateways: only the stripped plain-chat last resort
     if (opts.untrusted && !p.u) continue;
