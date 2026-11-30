@@ -500,6 +500,13 @@ def _main() -> None:
         bot.build_and_send_pack(args.chat_id)
     elif args.kind == "montage":
         build_and_send_montage(args.chat_id, json.loads(args.payload).get("files", []))
+    elif args.kind == "xlsx" and (__import__("boqgen").is_bbs(args.payload) or __import__("boqgen").is_dc(args.payload)):
+        import boqgen
+        bot.api.send_message(args.chat_id, "جاري تجهيز الملف… ⏳")
+        if boqgen.is_bbs(args.payload):
+            bot.api.send_document(args.chat_id, "BBS.xlsx", boqgen.build_bbs(args.payload), caption="جدول تفريد الحديد جاهز ✅ املا القطر والعدد والطول والأوزان والإجماليات بالمعادلات (وزن المتر = قطر² ÷ 162).")
+        else:
+            bot.api.send_document(args.chat_id, "DocumentRegister.xlsx", boqgen.build_dc(args.payload), caption="سجل المستندات جاهز ✅ فيه قوائم منسدلة للحالة والتخصص والنوع، وعمود تأخير بيتحسب تلقائياً من تاريخ الرد المطلوب.")
     elif args.kind == "xlsx" and __import__("boqgen").is_boq(args.payload):
         import boqgen
         bot.api.send_message(args.chat_id, "جاري تجهيز الملف… ⏳")
