@@ -24,10 +24,21 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
       - name: Build
         working-directory: android
-        run: gradle --no-daemon assembleRelease
+        env:
+          KS_B64: ${{ secrets.APK_KS_B64 }}
+          KS_PASS: ${{ secrets.APK_KS_PASS }}
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+          KS_PATH="$RUNNER_TEMP/ks.jks" gradle --no-daemon assembleRelease
       - name: Collect
         run: mkdir -p out && cp android/app/build/outputs/apk/release/*.apk out/erth.apk && ls -la out
       - uses: actions/upload-artifact@v4
         with:
           name: erth-apk
           path: out/erth.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk-latest --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create apk-latest out/erth.apk -R "$GITHUB_REPOSITORY" --title "إرث Android" --notes "Android wrapper for the Erth web app."
