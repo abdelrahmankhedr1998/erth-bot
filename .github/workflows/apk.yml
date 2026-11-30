@@ -1,0 +1,33 @@
+name: apk
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+      - name: Build
+        working-directory: android
+        run: gradle --no-daemon assembleRelease
+      - name: Collect
+        run: mkdir -p out && cp android/app/build/outputs/apk/release/*.apk out/erth.apk && ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erth-apk
+          path: out/erth.apk
