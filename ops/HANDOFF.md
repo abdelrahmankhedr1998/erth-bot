@@ -38,3 +38,13 @@ All 73 commands audited, agent mode, permanent memory + conversation recall, dev
 ## Commercial gaps
 Owner id still exists in old git history (public); rotate by making repo private or rewriting history.
 Public repo and Actions logs; no signup/invite system (ALLOWED_CHAT_IDS only); keyword memory (no embeddings); free-tier providers only; terms/privacy are drafts needing a lawyer; KV write limit.
+
+## 2026-11-30 9:48 provider additions
+- Requesty (free, no card) added via KV cfg:extra: rq_gemma (google/gemma-4-31b-it) and rq_ultra (nvidia/nemotron-3-ultra-550b-a55b). Key in vault item "Requesty API key (Earth bot)". Account: Requesty (Earth bot), agent mailbox. Limit 200 req/day, 20/min. rq_light (nemotron-3.5-lightning) timed out, removed.
+- /llm/probe now also tests cfg:extra providers (ids prefixed x_).
+- Cerebras: signup works but API access needs a payment method (claims $5 credit). Skipped, no card.
+- Unvetted gateways from his 9:45 list not wired (young domains, resellers, no ToS vetting).
+
+## 2026-11-30 10:11 voice chunking, untrusted gateways
+- geminiTts now splits spoken text into <=420-char chunks on sentence ends (ttsSplit, max 5 chunks, about 2100 chars), one Gemini request per chunk in parallel, PCM concatenated into one WAV; edge fallback also per chunk (mp3 concatenated). /app/tts accepts up to 2400 chars. Verified: 935-char Arabic text -> 74 s WAV, whisper STT returned all 925 chars including the last sentence. Each chunk counts against the Gemini TTS daily cap (10 per key per day).
+- Providers in cfg:extra flagged "u":true (100milionseek hm_ds) are used only by chatReply as a last resort with the last user message alone (no memory/history/facts/files).
