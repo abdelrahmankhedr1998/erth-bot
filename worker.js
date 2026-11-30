@@ -1600,7 +1600,7 @@ async function handleDocument(env, chatId, st, kind, request, fromMenu) {
     await sendMsg(env, chatId, `اكتب المطلوب بعد الأمر، مثال:\n${example}`);
     return;
   }
-  const ok = await dispatchDocJob(env, chatId, kind, request);
+  const ok = await dispatchDocJob(env, chatId, kind, kind === "xlsx" && /قالب|BOQ|حصر|نموذج|فاضي|جدول/.test(request) ? request + "\n(تنبيه: متخترعش أرقام أو أسعار أو بنود من عندك. لو المستخدم ماحددش قيم، سيب الكمية والسعر فاضيين، والمعادلات شغالة وتحسب لما يتملوا، وزوّد صفوف فاضية كفاية للتعبئة، وإجمالي كل قسم وإجمالي عام.)" : request);
   const ack = await sendMsg(env, chatId, ok ? "جاري تجهيز الملف… ⏳ هيوصلك هنا خلال دقيقة." : ERROR_TEXT);
   if (ok) await noteAck(env, chatId, ack);
 }

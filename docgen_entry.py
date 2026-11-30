@@ -500,6 +500,11 @@ def _main() -> None:
         bot.build_and_send_pack(args.chat_id)
     elif args.kind == "montage":
         build_and_send_montage(args.chat_id, json.loads(args.payload).get("files", []))
+    elif args.kind == "xlsx" and __import__("boqgen").is_boq(args.payload):
+        import boqgen
+        bot.api.send_message(args.chat_id, "جاري تجهيز الملف… ⏳")
+        bot.api.send_document(args.chat_id, "BOQ.xlsx", boqgen.build_boq(args.payload),
+                              caption="جدول حصر الكميات جاهز ✅ املا الكمية والسعر والمعادلات هتحسب لوحدها (الهالك %d%%)." % round(boqgen._waste(args.payload) * 100))
     else:
         bot.handle_document(args.chat_id, args.kind, args.payload)
 
