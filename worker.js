@@ -1034,6 +1034,30 @@ async function sendPhotoBytes(env, chatId, bytes, caption) {
   return !!j.ok;
 }
 
+
+function rebarCalc(arg) {
+  const norm = String(arg || "").replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[٫,]/g, ".").replace(/[×xXxX*]/g, " ");
+  const rows = [];
+  for (const ln of norm.split(/\n|;|؛|،/)) {
+    const n = (ln.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+    if (n.length === 2) rows.push({ d: n[0], q: 1, l: n[1] });
+    else if (n.length >= 3) rows.push({ d: n[0], q: n[1], l: n[2] });
+  }
+  const OK = [6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40];
+  if (!rows.length) return "اكتب الأقطار والأعداد والأطوال، كل سطر: قطر عدد طول بالمتر. مثال:\n/حديد 16 20 6.5\n12 40 3\n(وزن المتر = قطر² ÷ 162)";
+  let tw = 0, tl = 0; const out = ["حساب حديد التسليح (وزن المتر = قطر² ÷ 162):"]; const by = {};
+  for (const r of rows) {
+    if (!OK.includes(r.d)) { return "القطر " + r.d + " مم مش من الأقطار المعتادة (" + OK.join("، ") + "). راجع الرقم."; }
+    if (r.q <= 0 || r.l <= 0 || r.q > 100000 || r.l > 1000) return "في رقم غير منطقي (عدد " + r.q + " طول " + r.l + "). راجع الأرقام.";
+    const wm = r.d * r.d / 162, len = r.q * r.l, w = len * wm;
+    tw += w; tl += len; by[r.d] = (by[r.d] || 0) + len;
+    out.push("• Ø" + r.d + " × " + r.q + " × " + r.l + " م = طول " + len.toFixed(2) + " م، وزن " + w.toFixed(1) + " كجم (" + wm.toFixed(3) + " كجم/م)");
+  }
+  out.push("");
+  for (const d of Object.keys(by)) out.push("Ø" + d + ": " + by[d].toFixed(2) + " م = " + Math.ceil(by[d] / 12) + " سيخ 12 م (من غير هالك)");
+  out.push("", "الإجمالي: " + tl.toFixed(2) + " م، " + tw.toFixed(1) + " كجم = " + (tw / 1000).toFixed(3) + " طن");
+  return out.join("\n");
+}
 async function handleImagine(env, chatId, st, prompt, fromMenu) {
   if (prompt && !(await quotaOk(env, chatId, "img"))) return;
   if (!prompt) {
@@ -2598,6 +2622,7 @@ async function handleMessage(env, msg) {
       case "/main": case "/اساسية": await showHistory(env, chatId, st); return;
       case "/clients": case "/عملائي": await showClients(env, chatId, st); return;
       case "/deals": case "/صفقاتي": await showDeals(env, chatId, st); return;
+      case "/rebar": case "/حديد": await sendMsg(env, chatId, rebarCalc(text.replace(/^\S+\s*/, ""))); return;
       case "/expenses": case "/مصاريفي": await showExpenses(env, chatId, st); return;
       case "/clearexpenses": { st.exp = []; await putState(env, chatId, st); await sendMsg(env, chatId, "مسحت كل المصاريف."); return; }
       case "/memory": case "/ذاكرتي": {
