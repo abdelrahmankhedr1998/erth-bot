@@ -2065,7 +2065,7 @@ async function agentRun(env, chatId, st, a) {
         if (o && (typeof o.final === "string" || (typeof o.tool === "string" && AG_LABEL[o.tool] || o.tool === "ask"))) j = o;
       } catch (e) { console.log("agent llm: " + String(e.message).slice(0, 80)); a.err = String(e.message).slice(0, 150); }
     }
-    if (!j) { await agSave(env, chatId, a); await sendMsg(env, chatId, "تعطّلت في الخطوة دي. اضغط كمّل أو وقّف." + " [" + (a.err || "") + "]", AG_KB([[["كمّل", "m:ag:go"], ["وقّف", "m:ag:stop"]]])); return; }
+    if (!j) { await agSave(env, chatId, a); await sendMsg(env, chatId, "تعطّلت في الخطوة دي. اضغط كمّل أو وقّف.", AG_KB([[["كمّل", "m:ag:go"], ["وقّف", "m:ag:stop"]]])); return; }
     if (typeof j.final === "string") {
       a.status = "done"; await agSave(env, chatId, a);
       await sendLong(env, chatId, j.final.slice(0, 3500));
