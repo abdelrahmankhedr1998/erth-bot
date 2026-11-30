@@ -16,9 +16,10 @@ Bot: @erth_egy_bot. Worker: https://erth-bot.erth-bot.workers.dev. Repo (public)
 All 73 commands audited, agent mode, permanent memory + conversation recall, device link short code, emulator, ack cleanup, owner id moved to env, per-user daily quotas (img30 site6 doc20 agent10 code25, owner exempt), /app/redeem rate limit, draft /terms and /privacy, /run message, /rebar (/حديد) steel weight calculator (d^2/162).
 
 ## Open
-1. Real-image retest: image quota (Cloudflare Workers AI 10k neurons/day) exhausted, HF Space not responding. Procedure: curl image gen on fake chat; if it works: chat 99000790, /site مجمع السعادة السكني (curl -m 118), screenshots with cap2.py, then "طوّر الصفحة", then counter-site regression. Which slug is his existing site: KV sites:8941247698.
+1. Real-image retest: image quota (Cloudflare Workers AI 10k neurons/day) exhausted, HF Space not responding. Procedure: curl image gen on fake chat; if it works: chat 99000790, /site مجمع السعادة السكني (curl -m 118), screenshots with cap2.py, then "طوّر الصفحة", then counter-site regression. Which slug is his existing site: KV sites:<owner chat id>.
 2. Not tested on his phone: mic/call, emulator file picker, short-code flow, agent site-approval.
 3. Keys pending via vault links: SiliconFlow, ModelScope. WhatsApp: only Meta Cloud API is ToS-safe, he refuses personal Facebook; no decision.
 4. Capabilities missing: Document Control register, BOQ/QS quantities, BBS tables, DXF reader, advanced broker CRM follow-ups.
 ## Commercial gaps
+Owner id still exists in old git history (public); rotate by making repo private or rewriting history.
 Public repo and Actions logs; no signup/invite system (ALLOWED_CHAT_IDS only); keyword memory (no embeddings); free-tier providers only; terms/privacy are drafts needing a lawyer; KV write limit.
