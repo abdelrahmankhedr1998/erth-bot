@@ -3203,8 +3203,11 @@ export default {
     if (url.pathname === "/app/redeem" && request.method === "POST") {
       const b = await request.json().catch(() => ({}));
       const c = String(b.c || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+      const rlk = "rl:" + (request.headers.get("cf-connecting-ip") || "x");
+      const rlv = parseInt((await env.BOT_STATE.get(rlk)) || "0", 10);
+      if (rlv >= 8) return Response.json({ error: "slow" }, { status: 429 });
       const rec = c.length === 8 ? await env.BOT_STATE.get("code:" + c, "json") : null;
-      if (!rec || !rec.tok) return Response.json({ error: "badcode" }, { status: 400 });
+      if (!rec || !rec.tok) { await env.BOT_STATE.put(rlk, String(rlv + 1), { expirationTtl: 600 }); return Response.json({ error: "badcode" }, { status: 400 }); }
       await env.BOT_STATE.delete("code:" + c);
       return Response.json({ ok: true, t: rec.tok });
     }
