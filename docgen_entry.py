@@ -236,6 +236,15 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
         if not dry:
             bot.api.send_message(chat_id, "مش قادر أفتح الملف، ابعته تاني.")
         return
+    dxf_done = False
+    code, out, err, rc = "", "", "", 1
+    if ext == ".dxf":
+        try:
+            import dxfread
+            out = dxfread.dxf_report(path, out_dir)
+            rc, dxf_done = 0, True
+        except Exception as exc:
+            print("dxf read failed: %s" % exc, flush=True)
     profile = _profile_file(path, name)
     text_path = ""
     if ext == ".pdf":
@@ -252,8 +261,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
         {"role": "system", "content": ANALYZE_SYS + (DASH_SYS_EXTRA if payload.get("dash") else "")},
         {"role": "user", "content": "File name: %s\nFile preview:\n%s\n\nUser request (Arabic): %s" % (name, profile, request)},
     ]
-    code, out, err, rc = "", "", "", 1
-    for attempt in range(5 if payload.get("dash") else 3):
+    for attempt in range(0 if dxf_done else (5 if payload.get("dash") else 3)):
         try:
             code = _strip_fences(_llm(payload, msgs, ai))
         except Exception as exc:
