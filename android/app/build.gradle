@@ -3,7 +3,7 @@ def ksPath = System.getenv('KS_PATH')
 android {
   namespace 'com.erth.app'
   compileSdk 34
-  defaultConfig { applicationId 'com.erth.app'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+  defaultConfig { applicationId 'com.erth.app'; minSdk 24; targetSdk 34; versionCode 2; versionName '1.1' }
   signingConfigs {
     if (ksPath) {
       release { storeFile file(ksPath); storePassword System.getenv('KS_PASS'); keyAlias 'erth'; keyPassword System.getenv('KS_PASS') }
