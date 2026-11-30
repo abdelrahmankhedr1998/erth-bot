@@ -30,8 +30,22 @@ jobs:
         run: |
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
           KS_PATH="$RUNNER_TEMP/ks.jks" gradle --no-daemon assembleRelease
-      - name: Collect
-        run: mkdir -p out && cp android/app/build/outputs/apk/release/*.apk out/erth.apk && ls -la out
+      - name: Align, sign, verify
+        env:
+          KS_B64: ${{ secrets.APK_KS_B64 }}
+          KS_PASS: ${{ secrets.APK_KS_PASS }}
+        run: |
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          mkdir -p out
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+          cp android/app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/raw.apk"
+          "$BT/zipalign" -p -f 4 "$RUNNER_TEMP/raw.apk" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/ks.jks" --ks-key-alias erth --ks-pass env:KS_PASS --key-pass env:KS_PASS --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out out/erth.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/zipalign" -c -P 16 -v 4 out/erth.apk | tail -3 || "$BT/zipalign" -c -v 4 out/erth.apk | tail -3
+          "$BT/apksigner" verify --verbose --print-certs out/erth.apk | head -12
+          "$BT/aapt2" dump badging out/erth.apk | head -8
+          unzip -l out/erth.apk
+          ls -la out
       - uses: actions/upload-artifact@v4
         with:
           name: erth-apk
