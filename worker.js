@@ -1335,15 +1335,35 @@ async function dispatchDocJob(env, chatId, kind, payload) {
 }
 
 async function noteAck(env, chatId, res) {
+  if (env.__cap) return; // app mode: nothing was sent to Telegram
   const id = res && res.result && res.result.message_id;
   if (!id) return;
   try {
     const key = `docgen:ack:${chatId}`;
     const prev = (await env.BOT_STATE.get(key, "json")) || [];
-    const list = (Array.isArray(prev) ? prev : [prev]).filter(Boolean);
-    list.push(id);
-    await env.BOT_STATE.put(key, JSON.stringify(list.slice(-8)));
+    const list = (Array.isArray(prev) ? prev : [prev]).filter((x) => x && typeof x === "object" && x.id);
+    list.push({ id, t: Date.now() });
+    await env.BOT_STATE.put(key, JSON.stringify(list.slice(-8)), { expirationTtl: 86400 });
   } catch (e) {}
+}
+
+// remove "working on it" acks that are still hanging around after the job had time to finish
+async function sweepAcks(env) {
+  try {
+    const ks = await env.BOT_STATE.list({ prefix: "docgen:ack:" });
+    for (const k of ks.keys) {
+      const chatId = k.name.slice("docgen:ack:".length);
+      if (String(chatId).startsWith("99")) { await env.BOT_STATE.delete(k.name); continue; }
+      const list = ((await env.BOT_STATE.get(k.name, "json")) || []).filter((x) => x && typeof x === "object" && x.id);
+      const keep = [];
+      for (const x of list) {
+        if (Date.now() - x.t < 6 * 60e3) { keep.push(x); continue; }
+        await tg(env, "deleteMessage", { chat_id: chatId, message_id: x.id }).catch(() => {});
+      }
+      if (keep.length) await env.BOT_STATE.put(k.name, JSON.stringify(keep), { expirationTtl: 86400 });
+      else await env.BOT_STATE.delete(k.name);
+    }
+  } catch (e) { console.log("sweepAcks: " + String(e.message).slice(0, 80)); }
 }
 
 async function handleDocument(env, chatId, st, kind, request, fromMenu) {
@@ -3218,6 +3238,7 @@ export default {
       }
     }
     if (url.pathname === "/health/run" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
+      await sweepAcks(env);
       const { problems, healed } = await healthCheck(env);
       if (problems.length || healed.length) await reportProblem(env, problems, healed);
       await meterFlush(env0.BOT_STATE).catch(() => {});
@@ -3248,6 +3269,7 @@ export default {
   },
   async scheduled(event, env0, ctx) {
     const env = meterEnv(env0, ctx);
+    await sweepAcks(env);
     const { problems, healed } = await healthCheck(env);
     await meterFlush(env0.BOT_STATE).catch(() => {});
     if (problems.length || healed.length) await reportProblem(env, problems, healed);

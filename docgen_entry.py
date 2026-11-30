@@ -412,6 +412,13 @@ def main() -> None:
     try:
         _main()
         ok = True
+    except BaseException:
+        if not meta and _argv_chat:
+            try:
+                bot.api.send_message(_argv_chat, "حصلت مشكلة وأنا بجهّز الطلب ومقدرتش أكمّله. ابعته تاني ولو اتكرر قولي.")
+            except Exception:
+                pass
+        raise
     finally:
         _job_finish(meta, _argv_chat, ok and bool(meta and meta["items"]))
 
