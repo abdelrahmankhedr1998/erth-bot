@@ -15,6 +15,14 @@ Bot: @erth_egy_bot. Worker: https://erth-bot.erth-bot.workers.dev. Repo (public)
 ## Done and verified (fake chats)
 All 73 commands audited, agent mode, permanent memory + conversation recall, device link short code, emulator, ack cleanup, owner id moved to env, per-user daily quotas (img30 site6 doc20 agent10 code25, owner exempt), /app/redeem rate limit, draft /terms and /privacy, /run message, /rebar (/حديد) steel weight calculator (d^2/162).
 
+## Added 7:00-7:55 (all verified end to end on fake chats via /qa/docjob + Actions)
+- Doc jobs now call the LLM through the Worker proxy (/llm/code, job meta has llm{}): old runner used dead providers (OpenRouter/CF) and caused his BOQ failure.
+- boqgen.py: deterministic Excel templates, no model: BOQ (sections/rows parsed from request, waste % parsed, default 3x10, 5%), BBS (formulas, d^2/162, per-diameter totals, 12m bar count), Document Control register (dropdowns, overdue formula). Triggered in docgen_entry.py by keywords in /excel requests.
+- App: auto refresh on visibility/job end, retry button on failed job cards; stuck jobs close after 12 min.
+- /qa/docjob (admin, fake chats 99xxxxxx only): POST {chat_id, kind, cid, text} dispatches a real Actions job whose output is captured in-app. Download result: GET /app/file?chat_id=..&bid=.. with x-admin.
+- /rebar and /حديد steel calculator.
+## NOT done yet (next builder, in order)
+1. CRM follow-ups (reminders per client, stale-client nudges), 2. DXF reader (ezdxf in docgen runner, analyze flow), 3. emulator "Script error." source (3 cross-origin errors in headless walk, unidentified), 4. semantic memory (no free embedding provider found; try Gemini embedding endpoint with existing key), 5. repo history cleanup of owner id: not done, risky on public repo with APK workflow; safer = make repo private after moving APK hosting.
 ## Open
 1. Real-image retest: image quota (Cloudflare Workers AI 10k neurons/day) exhausted, HF Space not responding. Procedure: curl image gen on fake chat; if it works: chat 99000790, /site مجمع السعادة السكني (curl -m 118), screenshots with cap2.py, then "طوّر الصفحة", then counter-site regression. Which slug is his existing site: KV sites:<owner chat id>.
 2. Not tested on his phone: mic/call, emulator file picker, short-code flow, agent site-approval.
