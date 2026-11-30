@@ -13,3 +13,4 @@ matplotlib>=3.9,<3.11
 
 arabic-reshaper
 python-bidi
+ezdxf>=1.3
