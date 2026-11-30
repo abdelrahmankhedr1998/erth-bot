@@ -408,6 +408,27 @@ def main() -> None:
     except Exception:
         pass
     meta = _job_setup(_argv_chat)
+    try:
+        _lm = json.loads(os.environ.get("JOB_META") or "{}").get("llm")
+        if _lm and "--kind" in sys.argv and sys.argv[sys.argv.index("--kind") + 1] in ("pdf", "xlsx", "docx"):
+            import ai as _ai, requests as _rq
+            _orig_complete = _ai._complete
+
+            def _proxy_complete(messages, chat_id=None):
+                for _ in range(2):
+                    try:
+                        r = _rq.post(_lm["api"], json={"exp": _lm["exp"], "tok": _lm["tok"], "messages": messages, "maxTokens": 6000},
+                                     headers={"User-Agent": "Mozilla/5.0"}, timeout=110)
+                        if r.status_code == 200 and r.json().get("text"):
+                            return r.json()["text"]
+                        print("llm proxy status %s" % r.status_code, flush=True)
+                    except Exception as exc:
+                        print("llm proxy failed: %s" % exc, flush=True)
+                return _orig_complete(messages, chat_id)
+
+            _ai._complete = _proxy_complete
+    except Exception as exc:
+        print("proxy setup failed: %s" % exc, flush=True)
     ok = False
     try:
         _main()
