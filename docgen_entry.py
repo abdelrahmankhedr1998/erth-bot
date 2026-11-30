@@ -5,6 +5,7 @@ import argparse
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,30 @@ ANALYZE_SYS = (
 )
 
 
+def _pdf_text(path: str, pages: int = 30) -> str:
+    """Text of a PDF: embedded text first, Arabic+English OCR when the pages are scans."""
+    try:
+        r = subprocess.run(["pdftotext", "-layout", "-l", str(pages), path, "-"], capture_output=True, text=True, timeout=60)
+        txt = (r.stdout or "").strip()
+    except Exception:
+        txt = ""
+    if len(re.sub(r"\s+", "", txt)) >= 200:
+        return txt
+    try:
+        work = tempfile.mkdtemp()
+        subprocess.run(["pdftoppm", "-r", "150", "-l", "8", "-png", path, os.path.join(work, "p")], capture_output=True, timeout=120)
+        out = []
+        for f in sorted(os.listdir(work)):
+            if not f.endswith(".png"):
+                continue
+            o = subprocess.run(["tesseract", os.path.join(work, f), "-", "-l", "ara+eng", "--psm", "6"], capture_output=True, text=True, timeout=90)
+            out.append(o.stdout.strip())
+        ocr = "\n\n".join(x for x in out if x)
+        return ocr if len(ocr) > len(txt) else txt
+    except Exception:
+        return txt
+
+
 def _profile_file(path: str, name: str) -> str:
     ext = os.path.splitext(name)[1].lower()
     try:
@@ -162,8 +187,7 @@ def _profile_file(path: str, name: str) -> str:
 
             return "\n".join(p.text for p in docx.Document(path).paragraphs[:40])[:2500]
         if ext == ".pdf":
-            r = subprocess.run(["pdftotext", "-l", "3", path, "-"], capture_output=True, text=True, timeout=30)
-            return r.stdout[:2500]
+            return _pdf_text(path)[:6000]
     except Exception as exc:
         return "(could not preview: %s)" % exc
     return "(binary file, %s bytes)" % os.path.getsize(path)
@@ -213,6 +237,17 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
             bot.api.send_message(chat_id, "مش قادر أفتح الملف، ابعته تاني.")
         return
     profile = _profile_file(path, name)
+    text_path = ""
+    if ext == ".pdf":
+        try:
+            full = _pdf_text(path)
+            if full.strip():
+                text_path = os.path.join(work, "input.txt")
+                with open(text_path, "w", encoding="utf-8") as fh:
+                    fh.write(full)
+                profile += "\n\n(Full extracted PDF text, scanned pages OCR'd, is a UTF-8 file at the Python variable TEXT: open(TEXT, encoding='utf-8').read(). Use it instead of opening the PDF.)"
+        except Exception as exc:
+            print("pdf text failed: %s" % exc, flush=True)
     msgs = [
         {"role": "system", "content": ANALYZE_SYS + (DASH_SYS_EXTRA if payload.get("dash") else "")},
         {"role": "user", "content": "File name: %s\nFile preview:\n%s\n\nUser request (Arabic): %s" % (name, profile, request)},
@@ -226,7 +261,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
             break
         script = os.path.join(work, "run.py")
         with open(script, "w", encoding="utf-8") as fh:
-            pre = ("INPUT = %r\nOUT = %r\nimport matplotlib\nmatplotlib.use('Agg')\n"
+            pre = ("INPUT = %r\nOUT = %r\nTEXT = %r\nimport matplotlib\nmatplotlib.use('Agg')\n"
                    "import matplotlib.font_manager as _fm\nmatplotlib.rcParams['font.family'] = 'DejaVu Sans'\n"
                    "import re as _re\nimport matplotlib.text as _mt\n"
                    "def _shape(t):\n    try:\n        if isinstance(t, str) and _re.search('[\\u0600-\\u06FF]', t):\n            return _GD(_RS(t))\n    except Exception:\n        pass\n    return t\n"
@@ -241,7 +276,7 @@ def analyze_file(chat_id: int, payload: dict, dry: bool) -> None:
                    "_mt.Text.set_text = _st\n"
                    "import sys as _s2\n_s2.stderr.write('DIAG mpl=' + matplotlib.__version__ + ' hook=' + str(_mt.Text.set_text is _st) + ' shaped=' + str([hex(ord(c)) for c in _shape('\u0644\u0627\u0628')]) + '\\n')\n"
                    "def ar(t):\n    return str(t)\n"
-                   % (path, out_dir))
+                   % (path, out_dir, text_path))
             fh.write(pre + code + "\n")
         try:
             p = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=120, cwd=work)

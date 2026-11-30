@@ -37,7 +37,7 @@ jobs:
       - name: Install system deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-color-emoji
+          sudo apt-get install -y ffmpeg fonts-noto-color-emoji tesseract-ocr tesseract-ocr-ara poppler-utils
       - name: Install python deps
         run: pip install -r requirements.txt
       - name: Run generation
