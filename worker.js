@@ -590,7 +590,7 @@ function poolFor(env, more) {
   try { extra = JSON.parse(env.EXTRA_PROVIDERS || "[]"); } catch {}
   if (Array.isArray(more)) extra = extra.concat(more);
   const ex = extra.filter((x) => x && x.id && x.url && x.key && x.model).map((x) => ({
-    id: "x_" + x.id,
+    id: "x_" + x.id, u: !!x.u,
     run: (e, m, mt) => oaiChat(x.url, x.key, x.model, m, x.maxTokens ? x.maxTokens : mt, x.body),
   }));
   const out = [];
@@ -626,6 +626,8 @@ async function complete(env, messages, opts = {}) {
   }
   for (const p of pool) {
     if (cfg.dis.includes(p.id)) continue;
+    if (p.u && !opts.untrusted) continue; // unvetted gateways: only the stripped plain-chat last resort
+    if (opts.untrusted && !p.u) continue;
     if (p.key && !env[p.key]) continue;
     if (await coolUntil(env, p.id)) continue;
     if (opts.validate && tries >= (opts.maxTries || 4)) break;
@@ -897,7 +899,13 @@ async function chatReply(env, chatId, st, userText, opts) {
   const voiceNote = lastOnly + (opts && opts.voice ? "\n\nالمستخدم بعتلك فويس وهترد عليه بصوتك: رد في ٢ لـ ٣ جمل قصيرة بالعامية المصرية، من غير ايموجي ولا رموز ولا قوائم ولا لينكات." : "");
   const memCtx = await memRecall(env, chatId, userText);
   const messages = [{ role: "system", content: systemFor(st) + memCtx + fresh + voiceNote }, ...st.history.slice(opts && opts.voice ? -6 : -MAX_HISTORY), { role: "user", content: userText }];
-  const reply = await complete(env, messages);
+  let reply;
+  try { reply = await complete(env, messages); }
+  catch (e0) {
+    // last resort: unvetted free gateways get ONLY the last plain message, no memory, history, files or facts
+    try { reply = await complete(env, [{ role: "system", content: "انت إرث، مساعد شخصي بتتكلم مصري. رد باختصار وبشكل مفيد." }, { role: "user", content: userText }], { untrusted: true, noDate: true }); }
+    catch (e1) { throw e0; }
+  }
   try { const cur = await getState(env, chatId); st.history = cur.history || st.history; } catch {}
   if (FACT_RE.test(userText) && userText.length < 400) await extractFact(env, st, userText);
   await memExtract(env, chatId);
@@ -1573,19 +1581,39 @@ async function edgeTts1(env, text, g) {
     ws.send(`X-RequestId:${hex16()}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${ts}Z\r\nPath:ssml\r\n\r\n<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='ar-EG'><voice name='${voice}'><prosody pitch='+0Hz' rate='+0%' volume='+0%'>${esc}</prosody></voice></speak>`);
   });
 }
-// one request per reply (the daily cap is per request), cached by text+voice
+// split into <=420-char chunks on sentence ends (max 5 chunks) so long replies are spoken in full
+function ttsSplit(clean, max = 420, maxN = 5) {
+  const sents = clean.match(/[^.!؟?؛\n]+[.!؟?؛]*\s*/g) || [clean];
+  const out = []; let cur = "";
+  for (let s0 of sents) {
+    while (s0.length > max) { let k = s0.lastIndexOf(" ", max); if (k < max / 2) k = max; if (cur) { out.push(cur.trim()); cur = ""; } out.push(s0.slice(0, k).trim()); s0 = s0.slice(k); }
+    if ((cur + s0).length > max) { if (cur.trim()) out.push(cur.trim()); cur = s0; } else cur += s0;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out.filter(Boolean).slice(0, maxN);
+}
+function concatBytes(arrs) { let n = 0; for (const a of arrs) n += a.length; const o = new Uint8Array(n); let k = 0; for (const a of arrs) { o.set(a, k); k += a.length; } return o; }
+// one request per chunk (the daily cap is per request), cached by text+voice
 async function geminiTts(env, text, g) {
-  const clean = spokenText(text).slice(0, 420); if (!clean) return null;
+  const full = spokenText(text); if (!full) return null;
+  const chunks = ttsSplit(full); const clean = chunks.join(" ");
   const voice = TTS_VOICES[g === "m" ? "m" : "f"]; const ck = "ttsc:" + (await sha1hex(voice + "|" + clean));
   const hit = await env.BOT_STATE.get(ck, "arrayBuffer");
   if (hit) return { bytes: new Uint8Array(hit), mime: "audio/wav", cached: true };
-  const pcm = await geminiPcm(env, clean, voice);
-  if (!pcm) {
+  const pcms = await Promise.all(chunks.map((c) => geminiPcm(env, c, voice).catch(() => null)));
+  if (pcms.some((p) => !p)) {
+    for (let i = 0; i < pcms.length; i++) if (!pcms[i]) pcms[i] = await geminiPcm(env, chunks[i], voice).catch(() => null);
+  }
+  if (pcms.some((p) => !p)) {
     const ek = "ttse:" + (await sha1hex(voice + "|" + clean)); const eh = await env.BOT_STATE.get(ek, "arrayBuffer");
     if (eh) return { bytes: new Uint8Array(eh), mime: "audio/mpeg", cached: true, alt: true };
-    try { const mp3 = await edgeTts(env, clean, g === "m" ? "m" : "f"); try { await env.BOT_STATE.put(ek, mp3, { expirationTtl: 30 * 86400 }); } catch {} return { bytes: mp3, mime: "audio/mpeg", alt: true }; } catch (e) { console.log("tts alt: " + e.message); return null; }
+    try {
+      const mp3s = []; for (const c of chunks) mp3s.push(await edgeTts(env, c, g === "m" ? "m" : "f"));
+      const mp3 = concatBytes(mp3s); try { await env.BOT_STATE.put(ek, mp3, { expirationTtl: 30 * 86400 }); } catch {}
+      return { bytes: mp3, mime: "audio/mpeg", alt: true };
+    } catch (e) { console.log("tts alt: " + e.message); return null; }
   }
-  const bytes = wavWrap(pcm, 24000);
+  const bytes = wavWrap(concatBytes(pcms), 24000);
   try { await env.BOT_STATE.put(ck, bytes, { expirationTtl: 30 * 86400 }); } catch {}
   return { bytes, mime: "audio/wav" };
 }
@@ -3384,7 +3412,7 @@ export default {
     }
     if (url.pathname === "/app/tts" && request.method === "POST") {
       const au = await appAuth(env, request, url); if (!au) return new Response("no", { status: 401 });
-      const b = await request.json().catch(() => ({})); const t = String(b.text || "").slice(0, 600); if (!t) return new Response("empty", { status: 400 });
+      const b = await request.json().catch(() => ({})); const t = String(b.text || "").slice(0, 2400); if (!t) return new Response("empty", { status: 400 });
       let a = null; try { a = await geminiTts(env, t, b.g); } catch (e) { console.log("tts " + e.message); }
       if (!a) return new Response("nope", { status: 503 });
       const lf = isOwner(env, au.id) ? (await ttsLeft(env)).left : -1;
@@ -3573,8 +3601,8 @@ export default {
     }
     if (url.pathname === "/llm/probe" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const msgs = withDate([{ role: "user", content: "قول تمام بس" }]);
-      const out = {};
-      for (const p of poolFor(env)) {
+      const out = {}; const cfgx = await loadCfg(env);
+      for (const p of poolFor(env, cfgx.extra)) {
         if (p.key && !env[p.key]) { out[p.id] = "no key"; continue; }
         const t0 = Date.now(); try { out[p.id] = "ok: " + (await p.run(env, msgs, 30)).slice(0, 40); } catch (e) { out[p.id] = "ERR " + e.message; } out[p.id] += " [" + (Date.now() - t0) + "ms]";
       }
