@@ -11,7 +11,7 @@ for n,p in [('GROQ_API_KEY','/tmp/groq_key'),('MISTRAL_API_KEY','/tmp/mistral_ke
     if os.path.exists(p) and rd(p): bindings.append({'type':'secret_text','name':n,'text':rd(p)})
 if os.path.exists('/tmp/gemini_keys'):
     for i,l in enumerate([x.strip() for x in open('/tmp/gemini_keys') if x.strip()][:7]): bindings.append({'type':'secret_text','name':'GEMINI_API_KEY_'+str(i+2),'text':l})
-bindings.append({"type":"plain_text","name":"OWNER_CHAT_ID","text":"8941247698"})
+bindings.append({"type":"plain_text","name":"OWNER_CHAT_ID","text":rd("/tmp/owner_id")})
 meta={"main_module":"worker.js","compatibility_date":"2025-01-01","bindings":bindings}
 r=requests.put(f"https://api.cloudflare.com/client/v4/accounts/{A}/workers/scripts/erth-bot",headers={"Authorization":"Bearer "+T},files={"metadata":(None,json.dumps(meta),"application/json"),"worker.js":("worker.js",open('worker.js').read(),"application/javascript+module")})
 print(r.status_code,r.text[:300])
