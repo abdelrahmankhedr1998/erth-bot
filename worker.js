@@ -3610,7 +3610,7 @@ export default {
     }
     if (url.pathname === "/qa/docjob" && request.method === "POST" && request.headers.get("x-admin") === env.WEBHOOK_SECRET) {
       const b = await request.json().catch(() => ({})); const cid0 = String(b.chat_id || "");
-      if (!/^99\d{6,}$/.test(cid0) || !["pdf", "xlsx", "docx"].includes(b.kind)) return Response.json({ error: "fake chats only" }, { status: 400 });
+      if (!/^99\d{6,}$/.test(cid0) || !["pdf", "xlsx", "docx", "analyze"].includes(b.kind)) return Response.json({ error: "fake chats only" }, { status: 400 });
       const e2 = { ...env, __cap: [], __app: true, __cid: String(b.cid || ""), __forceDispatch: true };
       return Response.json({ dispatched: await dispatchDocJob(e2, cid0, b.kind, String(b.text || "")) });
     }
