@@ -1874,7 +1874,7 @@ function parseJsonLoose(raw) {
 }
 
 const SITE_SYS = "أنت مطور ويب محترف. اكتب صفحة ويب كاملة في ملف HTML واحد (CSS وJS جوه الملف، من غير مكتبات خارجية ولا صور خارجية) تنفّذ بالظبط اللي المستخدم طلبه وتشتغل فعلاً. اقرا الطلب حرفياً وبعناية: لو فيه كلمة غامضة اختار التفسير الأقرب لقصد المستخدم (مثلاً «عداد فونت ثانية» معناها عداد أرقام بخط كبير بيزيد كل ثانية، مش أداة لقياس حجم الخط). اللغة العربية RTL (dir=rtl و lang=ar)، خط system-ui، تصميم حديث أنيق ومتجاوب للموبايل أولاً، ألوان متناسقة وتباين عالي. لو الطلب أداة أو عداد أو لعبة أو حاسبة أو تايمر: الوظيفة هي محور الصفحة وتظهر كبيرة وواضحة من غير شرح زيادة، وتشتغل بجافاسكريبت حقيقي، وتبدأ لوحدها لو الطلب كده. لو الطلب موقع تعريفي أو متجر أو صفحة شخصية: محتوى حقيقي مقنع ومكتوب بعناية (عنوان رئيسي، أقسام واضحة، تفاصيل واقعية، زرار تواصل أو شراء شغال، فوتر)، مفيش lorem ولا كروت فاضية ولا placeholder. الصور: ممنوع <img> بروابط خارجية أو فاضية، استخدم إيموجي كبير أو تدرجات CSS أو SVG جوه الصفحة بدل الصور. لو الطلب عداد أو ساعة أو تايمر: الرقم يبقى ضخم جداً (font-size لا يقل عن clamp(5rem,26vw,14rem)) في نص الشاشة. كل id بتستخدمه في الجافاسكريبت لازم يكون موجود في الـ HTML. ارجع الكود بس من <!doctype html> لـ </html> من غير شرح ولا علامات ```.";
-const SITE_RICH = "أنت مطور ويب ومصمم محترف. اكتب موقع كامل غني في ملف HTML واحد (CSS وJS جوه الملف، من غير مكتبات ولا خطوط خارجية) ينفّذ بالظبط اللي المستخدم طلبه. اللغة العربية RTL (dir=rtl و lang=ar)، خط system-ui، موبايل أولاً ومتجاوب، لوحة ألوان واحدة متناسقة معرّفة في متغيرات CSS (لون أساسي ولون مميز وخلفية فاتحة أو داكنة بشكل متّسق في الصفحة كلها، وتباين عالي)، مسافات وأحجام خط متدرجة. المحتوى لازم يكون كامل وواقعي ومكتوب بعناية بالمصري الفصيح البسيط، ومفيش lorem ولا نص تجريبي. الأقسام المطلوبة بالترتيب كحد أدنى: (1) هيدر ثابت فيه الاسم وروابط تنقل لأقسام الصفحة، (2) قسم رئيسي hero بصورة خلفية كبيرة (مع طبقة داكنة شفافة فوقها عشان النص يبان) وعنوان قوي وسطر فرعي تحته وزرار، (3) نبذة عن المشروع أو النشاط، (4) المميزات في 4 كروت، كل كارت فيه أيقونة بالشكل {{ICON:اسم}} واسم الأيقونة واحد من: shield, home, tree, pool, car, gym, map, star, bolt, key, sun, building, heart, wifi, phone, clock (اختار الأنسب لمعنى الميزة، ولا تكتب SVG بنفسك أبداً)، وعنوان ووصف، من غير صور، (5) معرض صور فيه 3 صور، (6) الأنواع أو الباقات أو الأسعار (العملة جنيه مصري «ج.م» إلا لو طلب المستخدم عملة تانية) في جدول أو كروت مع ملاحظة صغيرة إن الأرقام استرشادية ويتم تعديلها، (7) الموقع بعنوان ونص عن المنطقة، (8) تواصل: نموذج (اسم وتليفون ورسالة) بيفتح واتساب برسالة جاهزة عن طريق رابط https://wa.me/ مع رقم تجريبي 201000000000 وزرار واتساب ثابت، (9) فوتر. الصور: ممنوع تماماً أي أشكال هندسية (دايرة أو مربع أو مثلث) أو إيموجي أو تدرجات كبديل للصور. كل صورة تتكتب بالشكل <img src=\"{{IMG:english description}}\" alt=\"وصف عربي\" loading=\"lazy\"> ولصورة الـ hero وأي صورة عريضة تتكتب {{IMG:wide|english description}} وممكن تستخدمها كمان داخل background-image:url({{IMG:wide|...}}). الوصف بالإنجليزي، مفصل (النوع والإضاءة والمكان والأسلوب)، من غير كلام مكتوب في الصورة. استخدم 5 صور بالظبط (hero واحدة عريضة، ونبذة واحدة، و3 للمعرض) بوصف مختلف لكل واحدة، وماتزودش. كل id في الجافاسكريبت لازم يكون موجود في الـ HTML. ارجع الكود بس من <!doctype html> لـ </html> من غير شرح ولا علامات ```.";
+const SITE_RICH = "أنت مطور ويب ومصمم محترف. اكتب موقع كامل غني في ملف HTML واحد (CSS وJS جوه الملف، من غير مكتبات ولا خطوط خارجية) ينفّذ بالظبط اللي المستخدم طلبه. اللغة العربية RTL (dir=rtl و lang=ar)، خط system-ui، موبايل أولاً ومتجاوب، لوحة ألوان واحدة متناسقة معرّفة في متغيرات CSS (لون أساسي ولون مميز وخلفية فاتحة أو داكنة بشكل متّسق في الصفحة كلها، وتباين عالي)، مسافات وأحجام خط متدرجة. المحتوى لازم يكون كامل وواقعي ومكتوب بعناية بالمصري الفصيح البسيط، ومفيش lorem ولا نص تجريبي. الأقسام المطلوبة بالترتيب كحد أدنى: (1) هيدر ثابت فيه الاسم وروابط تنقل لأقسام الصفحة، (2) قسم رئيسي hero بصورة خلفية كبيرة (مع طبقة داكنة شفافة فوقها عشان النص يبان) وعنوان قوي وسطر فرعي تحته وزرار، (3) نبذة عن المشروع أو النشاط، (4) المميزات في 4 كروت، كل كارت فيه أيقونة بالشكل {{ICON:اسم}} واسم الأيقونة واحد من: shield, home, tree, pool, car, gym, map, star, bolt, key, sun, building, heart, wifi, phone, clock (اختار الأنسب لمعنى الميزة، ولا تكتب SVG بنفسك أبداً)، وعنوان ووصف، من غير صور، (5) معرض صور فيه 3 صور، (6) الأنواع أو الباقات أو الأسعار (العملة جنيه مصري «ج.م» إلا لو طلب المستخدم عملة تانية) في جدول أو كروت مع ملاحظة صغيرة إن الأرقام استرشادية ويتم تعديلها، (7) الموقع بعنوان ونص عن المنطقة، (8) تواصل: نموذج (اسم وتليفون ورسالة) بيفتح واتساب برسالة جاهزة عن طريق رابط https://wa.me/ وزرار واتساب ثابت (رقم الواتساب في سطر «رقم الواتساب» آخر الطلب؛ لو مكتوب «غير متوفر» ممنوع تكتب أي رقم تليفون أو رابط wa.me، وخلي نموذج التواصل يعرض رسالة شكر بالجافاسكريبت من غير زرار واتساب)، (9) فوتر. الصور: ممنوع تماماً أي أشكال هندسية (دايرة أو مربع أو مثلث) أو إيموجي أو تدرجات كبديل للصور. كل صورة تتكتب بالشكل <img src=\"{{IMG:english description}}\" alt=\"وصف عربي\" loading=\"lazy\"> ولصورة الـ hero وأي صورة عريضة تتكتب {{IMG:wide|english description}} وممكن تستخدمها كمان داخل background-image:url({{IMG:wide|...}}). الوصف بالإنجليزي، مفصل (النوع والإضاءة والمكان والأسلوب)، من غير كلام مكتوب في الصورة. استخدم 5 صور بالظبط (hero واحدة عريضة، ونبذة واحدة، و3 للمعرض) بوصف مختلف لكل واحدة، وماتزودش. كل id في الجافاسكريبت لازم يكون موجود في الـ HTML. ارجع الكود بس من <!doctype html> لـ </html> من غير شرح ولا علامات ```.";
 const SITE_ICONS = {
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4",
   home: "M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6",
@@ -1938,7 +1938,7 @@ function siteCheck(html, req, edit) {
     if ((html.match(/<section\b/gi) || []).length < 5) return "too few sections";
     if (!/<meta[^>]+viewport/i.test(html)) return "no viewport";
     if (/<div[^>]*class="[^"]*(circle|square|triangle|shape|placeholder)[^"]*"[^>]*>\s*<\/div>/i.test(html)) return "shape placeholder";
-    if (/wa\.me/i.test(html) === false) return "no whatsapp contact";
+    if (sitePhone(req) && /wa\.me/i.test(html) === false) return "no whatsapp contact";
     if ((html.match(/\{\{ICON:/g) || []).length < (edit ? 0 : 4)) return "no icons";
     if (!edit && (html.match(/<svg\b/gi) || []).length > 2) return "hand-written svg shapes";
   }
@@ -1971,13 +1971,19 @@ function cleanSiteHtml(raw) {
   if (!/<meta[^>]+viewport/i.test(t)) t = t.replace(/<head[^>]*>/i, (m) => m + '<meta name="viewport" content="width=device-width, initial-scale=1">');
   return t;
 }
+function sitePhone(t) { const m = String(t || "").replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[\s-]/g, "").match(/(?:\+?20|0)(1[0125]\d{8})/); return m ? "20" + m[1] : ""; }
+function prevPhone(h) { const m = String(h || "").match(/wa\.me\/(20[0-9]{10})/g) || []; for (const x of m) { const n = x.slice(6); if (n !== "201000000000") return n; } return ""; }
+function fixContact(html, phone) {
+  if (phone) return html.replace(/2010{9}/g, phone);
+  return html.replace(/<a\b[^>]*wa\.me\/2010{9}[^>]*>[\s\S]*?<\/a>/gi, "").replace(/window\.open\([^;]*wa\.me\/2010{9}[^;]*;/g, "alert('شكراً، سجلنا بياناتك وهنتواصل معاك');").replace(/https:\/\/wa\.me\/2010{9}[^"'`\s)]*/g, "#");
+}
 async function generateSite(env, request, prevHtml) {
   const rich = !FUNC_RE.test(request) || !!prevHtml;
   const edit = !!prevHtml;
   const sys = rich ? SITE_RICH : SITE_SYS;
-  const user = (edit ? "الصفحة الحالية (حافظ على اللي موجود ومتصمم كويس وطوّره، وكمّل الأقسام الناقصة، وخلي الصور الموجودة /s/... زي ما هي، وأضف صور جديدة بنفس صيغة {{IMG:...}}):\n" + prevHtml.slice(0, 40000) + "\n\nالتعديل المطلوب بالحرف: " : "طلب المستخدم بالحرف (نفّذ الوظيفة المطلوبة بالظبط، ولا تضيف ساعة أو تاريخ إلا لو طلبهم صراحة):\n") + request;
+  const user = (edit ? "الصفحة الحالية (حافظ على اللي موجود ومتصمم كويس وطوّره، وكمّل الأقسام الناقصة، وخلي الصور الموجودة /s/... زي ما هي، وأضف صور جديدة بنفس صيغة {{IMG:...}}):\n" + prevHtml.slice(0, 40000) + "\n\nالتعديل المطلوب بالحرف: " : "طلب المستخدم بالحرف (نفّذ الوظيفة المطلوبة بالظبط، ولا تضيف ساعة أو تاريخ إلا لو طلبهم صراحة):\n") + request + "\nرقم الواتساب: " + (sitePhone(request) || prevPhone(prevHtml) || "غير متوفر");
   const html = await complete(env, [{ role: "system", content: sys }, { role: "user", content: user }], { task: "strong", noDate: true, maxTokens: rich ? 12000 : 6000, temperature: 0.5, maxTries: 4, validate: (o) => siteCheck(cleanSiteHtml(o), request, edit) });
-  return cleanSiteHtml(html);
+  return fixContact(cleanSiteHtml(html), sitePhone(request) || prevPhone(prevHtml) || "");
 }
 
 async function saveSite(env, html) {
@@ -2540,6 +2546,9 @@ async function routePlainText(env, chatId, st, text, opts) {
     case "montage": await sendMsg(env, chatId, "ابعت الصور نفسها مش كلام — من 2 لـ 10 صور — ولما تخلص /done"); return null;
     case "code": await handleCode(env, chatId, st, text, true); await putState(env, chatId, st); return null;
     default: break;
+  }
+  if (!(opts && opts.voice) && !text.startsWith("/") && text.length < 600 && DEV_RE.test(text) && /(الصفحة|الصفحه|الموقع|صفحة|موقع|زرار|قسم|الصور|اللون|الألوان|الالوان)/.test(text)) {
+    try { const ls = await env.BOT_STATE.get(`lastsite:${chatId}:${env.__cid || ""}`); if (ls) { await handleSite(env, chatId, st, text, false); await putState(env, chatId, st); return null; } } catch {}
   }
   if (!(opts && opts.voice)) {
     const it = detectIntent(text);
